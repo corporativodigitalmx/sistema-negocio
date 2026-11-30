@@ -48,9 +48,10 @@ export default function Portal() {
   const [cart, setCart] = useState([]), [paymentMethod, setPaymentMethod] = useState("balance"), [receiptBySale, setReceiptBySale] = useState({});
   const [topUp, setTopUp] = useState({ amount: "", notes: "" }), [profileDraft, setProfileDraft] = useState({ full_name: "", whatsapp: "" });
   const [reportDraft, setReportDraft] = useState(null), [renewalDraft, setRenewalDraft] = useState(null);
-  const [adminData, setAdminData] = useState({ customers: [], walletRequests: [], reports: [], accounts: [], renewals: [], audit: [], catalog: [] });
+  const [adminData, setAdminData] = useState({ customers: [], walletRequests: [], reports: [], accounts: [], renewals: [], audit: [], catalog: [], inventory: [] });
   const [selectedCustomer, setSelectedCustomer] = useState(null), [customerWallet, setCustomerWallet] = useState(null), [customerPrices, setCustomerPrices] = useState([]);
-  const [priceDrafts, setPriceDrafts] = useState({}), [referenceDrafts, setReferenceDrafts] = useState({}), [responseDrafts, setResponseDrafts] = useState({}), [creditLimitDraft, setCreditLimitDraft] = useState("");
+  const [priceDrafts, setPriceDrafts] = useState({}), [basePriceDrafts, setBasePriceDrafts] = useState({});
+  const [referenceDrafts, setReferenceDrafts] = useState({}), [responseDrafts, setResponseDrafts] = useState({}), [creditLimitDraft, setCreditLimitDraft] = useState("");
   const pendingCheckout = useRef(null);
 
   useEffect(() => {
@@ -81,6 +82,7 @@ export default function Portal() {
             rpc("admin_store_reports"), rpc("admin_store_customer_accounts"),
             rpc("get_store_renewals"), rpc("admin_get_store_portal_audit", { p_limit: 100 }),
             supabase.from("public_store_catalog").select("*").order("service"),
+            rpc("admin_get_store_inventory_management"),
           ]);
           if (results[6].error) throw results[6].error;
           if (!active) return;
@@ -92,6 +94,7 @@ export default function Portal() {
             renewals: Array.isArray(results[4]) ? results[4] : [],
             audit: Array.isArray(results[5]) ? results[5] : [],
             catalog: results[6].data || [],
+            inventory: Array.isArray(results[7]) ? results[7] : [],
           });
           if (section !== "admin") setSection("admin");
         } else {
@@ -191,11 +194,13 @@ export default function Portal() {
   function addToCart(item, delivery) {
     const stock = stockFor(item, delivery);
     if (stock < 1) return;
+    const price = Number(priceFor(item, delivery));
+    if (!Number.isFinite(price) || price <= 0) { fail("El precio de esta opción todavía no está configurado."); return; }
     const key = item.service + ":" + delivery;
     setCart((current) => {
       const match = current.find((line) => line.key === key);
       if (match) return current.map((line) => line.key === key ? { ...line, quantity: Math.min(line.quantity + 1, stock) } : line);
-      return current.concat([{ key, service: item.service, title: item.store_title, delivery_type: delivery, price: Number(priceFor(item, delivery)), stock, quantity: 1 }]);
+      return current.concat([{ key, service: item.service, title: item.store_title, delivery_type: delivery, price, stock, quantity: 1 }]);
     });
     success((item.store_title || item.service) + " se añadió a tu lote.");
   }
@@ -206,6 +211,9 @@ export default function Portal() {
 
   async function checkout(lines = cart) {
     if (!lines.length) return;
+    if (lines.some((line) => !Number.isFinite(Number(line.price)) || Number(line.price) <= 0)) {
+      fail("Configura un precio mayor a cero antes de comprar este producto."); return;
+    }
     setBusy("purchase"); setError(""); setNotice("");
     const items = lines.map((line) => ({ service: line.service, delivery_type: line.delivery_type, quantity: line.quantity, expected_amount: line.price }));
     const requestKey = "sistema-negocio:portal:pending-order:v1";
@@ -314,6 +322,25 @@ export default function Portal() {
       setPriceDrafts((current) => Object.assign({}, current, { [key]: "" }));
     });
   }
+  async function setBasePrices(service) {
+    const fields = basePriceDrafts[service] || {};
+    const priceFields = ["public_profile", "reseller_profile", "public_account", "reseller_account"];
+    const prices = {};
+    for (const field of priceFields) {
+      const rawValue = String(fields[field] ?? "").trim();
+      if (!rawValue) continue;
+      const value = Number(rawValue);
+      if (!Number.isFinite(value) || value < 0 || value > 9999999999.99 || Math.round(value * 100) !== value * 100) {
+        fail("Cada precio debe estar entre $0 y $9,999,999,999.99 con hasta dos decimales."); return;
+      }
+      prices[field] = value;
+    }
+    if (!Object.keys(prices).length) { fail("Escribe al menos un precio para guardar."); return; }
+    await adminAction("base-price:" + service, async () => {
+      await rpc("admin_set_store_base_prices", { p_service: service, p_prices: prices });
+      setBasePriceDrafts((current) => Object.assign({}, current, { [service]: {} }));
+    });
+  }
   async function resolveWalletRequest(request, approve) {
     const reference = (referenceDrafts[request.id] || "").trim();
     if (approve && request.kind === "balance" && reference.length < 3) { fail("Verifica el depósito y escribe su referencia antes de acreditar el saldo."); return; }
@@ -369,7 +396,8 @@ export default function Portal() {
         {isAdmin ? <AdminPanel
           busy={busy} customers={adminData.customers} walletRequests={adminData.walletRequests}
           reports={adminData.reports} accounts={adminData.accounts} renewals={adminData.renewals}
-          audit={adminData.audit} catalog={adminData.catalog} selectedCustomer={selectedCustomer}
+          audit={adminData.audit} catalog={adminData.catalog} inventory={adminData.inventory} selectedCustomer={selectedCustomer}
+          basePriceDrafts={basePriceDrafts} setBasePriceDrafts={setBasePriceDrafts} onSaveBasePrices={setBasePrices}
           customerWallet={customerWallet} customerPrices={customerPrices} priceDrafts={priceDrafts} creditLimitDraft={creditLimitDraft} setCreditLimitDraft={setCreditLimitDraft}
           referenceDrafts={referenceDrafts} responseDrafts={responseDrafts}
           setReferenceDrafts={setReferenceDrafts} setResponseDrafts={setResponseDrafts}
@@ -394,7 +422,12 @@ export default function Portal() {
           onPrice={setPrice} onResolveWallet={resolveWalletRequest} onCreditLimit={setGendersonCreditLimit}
           onReport={(report, status) => adminAction("report:" + report.id, () => rpc("admin_update_store_report", { p_report_id: report.id, p_status: status, p_response: responseDrafts[report.id] || "" }))}
           onRenewal={(item, status) => adminAction("renewal:" + item.id, () => rpc("admin_update_store_renewal", { p_request_id: item.id, p_status: status, p_response: responseDrafts[item.id] || "" }))}
-          onPublish={(service, publish) => adminAction("publish:" + service, () => rpc("admin_set_store_inventory", { p_service: service, p_publish: publish }))}
+          onPublish={(service, publish) => adminAction("publish:" + service, async () => {
+            const updatedCount = Number(await rpc("admin_set_store_inventory", { p_service: service, p_publish: publish }));
+            if (!updatedCount) throw new Error(publish
+              ? "No se publicó inventario disponible. Verifica que la cuenta tenga usuario y contraseña guardados, siga vigente y tenga perfiles o cuenta completa libre."
+              : "No había cuentas publicadas para pausar.");
+          })}
         /> : <CustomerArea {...customerProps} />}
       </div>
     </div>
@@ -465,7 +498,8 @@ function CatalogPage(p) {
           const count = delivery === "profile" ? profiles : accounts;
           const price = delivery === "profile" ? item.profile_price : item.account_price;
           const label = delivery === "profile" ? "Perfil" : "Cuenta completa";
-          return <div className="portal-product-options" key={delivery}><div><span>{label}</span><strong>{price == null ? "Consultar" : cash(price)}</strong><small>{count} disponibles</small></div><button disabled={count < 1 || p.busy === "purchase"} onClick={() => p.addToCart(item, delivery)} aria-label={"Añadir " + label + " de " + item.store_title}><Plus size={17} /></button><button className="portal-buy-now" disabled={count < 1 || p.busy === "purchase"} onClick={() => p.checkout([{ service: item.service, title: item.store_title, delivery_type: delivery, quantity: 1, price: Number(price) }])}>Comprar ahora</button></div>;
+          const hasPrice = price != null && Number.isFinite(Number(price)) && Number(price) > 0;
+          return <div className="portal-product-options" key={delivery}><div><span>{label}</span><strong>{hasPrice ? cash(price) : "Precio por confirmar"}</strong><small>{count} disponibles</small></div><button disabled={count < 1 || !hasPrice || p.busy === "purchase"} onClick={() => p.addToCart(item, delivery)} aria-label={"Añadir " + label + " de " + item.store_title}><Plus size={17} /></button><button className="portal-buy-now" disabled={count < 1 || !hasPrice || p.busy === "purchase"} onClick={() => p.checkout([{ service: item.service, title: item.store_title, delivery_type: delivery, quantity: 1, price: Number(price) }])}>Comprar ahora</button></div>;
         })}
       </article>;
     })}</div> : <Empty text="No hay productos publicados con existencias en este momento." />}
@@ -559,7 +593,26 @@ function AdminPanel(p) {
     })}</div> : <Empty text="No hay solicitudes por revisar." />}</section>}
     {tab === "reports" && <section className="portal-panel"><header><div><span className="portal-eyebrow">GARANTÍAS</span><h2>Reportes de clientes</h2></div><span className="portal-muted">{p.reports.length} registros</span></header>{p.reports.length ? <div className="portal-admin-cards">{p.reports.map((report) => <article className="portal-admin-card" key={report.id}><div className="portal-admin-card-head"><span className="portal-list-icon"><LifeBuoy size={17} /></span><span className={"portal-status " + report.status}>{report.status === "resolved" ? "Resuelto" : report.status === "in_progress" ? "En atención" : "Abierto"}</span></div><h3>{report.customer_name} · {report.service}</h3><p>{reportNames[report.problem] || report.problem}</p><small>{report.details || "Sin detalles"} · {date(report.created_at)}</small><textarea rows="3" value={p.responseDrafts[report.id] ?? report.response ?? ""} onChange={(e) => p.setResponseDrafts((state) => Object.assign({}, state, { [report.id]: e.target.value }))} placeholder="Respuesta para el cliente" /><div className="portal-admin-card-actions"><button className="portal-secondary-button small" disabled={p.busy === "report:" + report.id} onClick={() => p.onReport(report, "in_progress")}>En atención</button><button className="portal-primary-button compact" disabled={p.busy === "report:" + report.id} onClick={() => p.onReport(report, "resolved")}>Resolver</button></div></article>)}</div> : <Empty text="No hay reportes de garantía." />}</section>}
     {tab === "renewals" && <section className="portal-panel"><header><div><span className="portal-eyebrow">RENOVACIONES</span><h2>Solicitudes de renovación</h2></div><span className="portal-muted">{openRenewals} abiertas</span></header>{p.renewals.length ? <div className="portal-admin-cards">{p.renewals.map((item) => <article className="portal-admin-card" key={item.id}><div className="portal-admin-card-head"><span className="portal-list-icon"><RefreshCw size={17} /></span><span className={"portal-status " + item.status}>{renewalNames[item.status] || item.status}</span></div><h3>{item.customer_name} · {item.service}</h3><p>{item.profile_name} · Vence {date(item.expires_on)}</p><small>{item.notes || "Sin nota"} · {date(item.created_at)}</small><textarea rows="3" value={p.responseDrafts[item.id] ?? item.response ?? ""} onChange={(e) => p.setResponseDrafts((state) => Object.assign({}, state, { [item.id]: e.target.value }))} placeholder="Respuesta o seguimiento" /><div className="portal-admin-card-actions">{item.status === "pending" && <button className="portal-secondary-button small" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "approved")}>Tomar solicitud</button>}{item.status !== "completed" && item.status !== "rejected" && <><button className="portal-text-button danger" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "rejected")}>Rechazar</button><button className="portal-primary-button compact" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "completed")}>Marcar atendida</button></>}</div></article>)}</div> : <Empty text="No hay solicitudes de renovación." />}</section>}
-    {tab === "inventory" && <section className="portal-panel"><header><div><span className="portal-eyebrow">DISTRIBUCIÓN AUTORIZADA</span><h2>Publicación y disponibilidad</h2><p>Solo el inventario que administración publica y que tiene accesos guardados puede venderse automáticamente.</p></div><a className="portal-link-button" href="/tienda/catalogo" target="_blank" rel="noreferrer">Editar precios base <ArrowRight size={14} /></a></header>{p.catalog.length ? <div className="portal-list">{p.catalog.map((item) => <div className="portal-list-row" key={item.service}><span className="portal-list-icon"><Boxes size={17} /></span><div className="portal-list-copy"><strong>{item.store_title || item.service}</strong><small>{item.available_profiles || 0} perfiles · {item.available_full_accounts || 0} cuentas completas · {cash(item.profile_price)} perfil</small></div><span className={item.available_profiles || item.full_account_available ? "portal-stock available" : "portal-stock empty"}><i />{item.available_profiles || item.full_account_available ? "Disponible" : "Agotado"}</span><button className="portal-secondary-button small" disabled={p.busy === "publish:" + item.service} onClick={() => p.onPublish(item.service, false)}>Pausar</button><button className="portal-primary-button compact" disabled={p.busy === "publish:" + item.service} onClick={() => p.onPublish(item.service, true)}>Publicar</button></div>)}</div> : <Empty text="No hay productos publicados. Guarda los accesos autorizados y publica el servicio desde aquí." />}</section>}
+    {tab === "inventory" && <section className="portal-panel"><header><div><span className="portal-eyebrow">DISTRIBUCIÓN AUTORIZADA</span><h2>Publicación y disponibilidad</h2><p>Publica perfiles y cuentas completas libres del inventario. Configura precios aquí; una opción sin precio no se puede comprar.</p></div></header>{p.inventory.length ? <div className="portal-inventory-grid">{p.inventory.map((item) => {
+      const priceInputs = [
+        ["public_profile", "Perfil · Cliente", item.public_profile_price, item.public_profile_price_mixed],
+        ["reseller_profile", "Perfil · Distribuidor", item.reseller_profile_price, item.reseller_profile_price_mixed],
+        ["public_account", "Cuenta completa · Cliente", item.public_account_price, item.public_account_price_mixed],
+        ["reseller_account", "Cuenta completa · Distribuidor", item.reseller_account_price, item.reseller_account_price_mixed],
+      ];
+      const drafts = p.basePriceDrafts[item.service] || {};
+      const unpublishedStock = Number(item.unpublished_profiles || 0) + Number(item.unpublished_full_accounts || 0);
+      return <article className="portal-inventory-card" key={item.service}>
+        <header><div><span className="portal-inventory-mark">{(item.store_title || item.service).slice(0, 1).toUpperCase()}</span><div><h3>{item.store_title || item.service}</h3><small>{item.service}</small></div></div><span className={item.published_accounts ? "portal-stock available" : "portal-stock empty"}><i />{item.published_accounts ? "Publicado" : "Sin publicar"}</span></header>
+        <div className="portal-inventory-counts"><div><strong>{item.unpublished_profiles || 0}</strong><small>perfiles por publicar</small></div><div><strong>{item.unpublished_full_accounts || 0}</strong><small>cuentas por publicar</small></div><div><strong>{item.published_profiles || 0} / {item.published_full_accounts || 0}</strong><small>perfiles / cuentas publicadas disponibles</small></div></div>
+        <div className="portal-inventory-prices"><strong>Precios publicados</strong>{priceInputs.map(([field, label, current, mixed]) => {
+          const currentLabel = mixed ? "Varias tarifas" : current == null ? "Sin configurar" : cash(current);
+          return <label key={field}>{label}<small>Actual: {currentLabel}</small><input type="number" min="0" max="9999999999.99" step="0.01" value={drafts[field] ?? ""} placeholder={mixed ? "Homogeneizar tarifa" : current == null ? "Precio por confirmar" : cash(current)} onChange={(event) => p.setBasePriceDrafts((state) => Object.assign({}, state, { [item.service]: Object.assign({}, state[item.service] || {}, { [field]: event.target.value }) }))} /></label>;
+        })}</div>
+        <p className="portal-inventory-help">Un precio de $0 o sin configurar pausa las ventas de esa opción. El precio de distribuidor debe ser menor que el público. Guardar aplica a todas las cuentas de esta plataforma.</p>
+        <div className="portal-inventory-actions"><button className="portal-secondary-button small" disabled={p.busy === "base-price:" + item.service || !Object.values(drafts).some((value) => String(value).trim() !== "")} onClick={() => p.onSaveBasePrices(item.service)}>{p.busy === "base-price:" + item.service ? "Guardando…" : "Guardar precios"}</button><button className="portal-secondary-button small" disabled={p.busy === "publish:" + item.service || Number(item.published_accounts || 0) === 0} onClick={() => p.onPublish(item.service, false)}>Pausar publicación</button><button className="portal-primary-button compact" disabled={p.busy === "publish:" + item.service || unpublishedStock === 0} onClick={() => p.onPublish(item.service, true)}>Publicar disponibles</button></div>
+      </article>;
+    })}</div> : <Empty text="No hay cuentas en el inventario de esta administración. Agrega cuentas y guarda sus accesos para publicarlas." />}</section>}
     {tab === "audit" && <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">TRAZABILIDAD</span><h2>Auditoría administrativa</h2></div><span className="portal-muted">{p.audit.length} eventos recientes</span></header>{p.audit.length ? <div className="portal-table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Cliente</th><th>Detalle</th></tr></thead><tbody>{p.audit.map((entry) => <tr key={entry.id}><td>{date(entry.created_at)}</td><td>{auditLabel(entry.action)}</td><td>{entry.customer_name || "—"}</td><td><code>{JSON.stringify(entry.details || {})}</code></td></tr>)}</tbody></table></div> : <Empty text="Aún no hay cambios administrativos registrados." />}</section>}
   </div>;
 }
@@ -573,7 +626,7 @@ function CustomerAdmin(p) {
       const key = p.customer.user_id + ":" + item.service + ":" + delivery;
       const base = delivery === "profile" ? item.profile_price : item.account_price;
       const value = p.drafts[key] ?? (current ? String(current.price) : "");
-      return <label key={delivery}>{delivery === "profile" ? "Perfil" : "Cuenta completa"}<small>Base: {base == null ? "Consultar" : cash(base)}</small><input type="number" min="0" step="0.01" value={value} placeholder={current ? "Excepción guardada" : "Usar precio base"} onChange={(e) => p.setDrafts((state) => Object.assign({}, state, { [key]: e.target.value }))} /><button className="portal-secondary-button small" disabled={p.busy === "price:" + key} onClick={() => p.onPrice(p.customer, item.service, delivery, value)}>{p.busy === "price:" + key ? "Guardando…" : value === "" && current ? "Quitar excepción" : "Guardar"}</button></label>;
+      return <label key={delivery}>{delivery === "profile" ? "Perfil" : "Cuenta completa"}<small>Base: {Number(base) > 0 ? cash(base) : "Precio por confirmar"}</small><input type="number" min="0" step="0.01" value={value} placeholder={current ? "Excepción guardada" : "Usar precio base"} onChange={(e) => p.setDrafts((state) => Object.assign({}, state, { [key]: e.target.value }))} /><button className="portal-secondary-button small" disabled={p.busy === "price:" + key} onClick={() => p.onPrice(p.customer, item.service, delivery, value)}>{p.busy === "price:" + key ? "Guardando…" : value === "" && current ? "Quitar excepción" : "Guardar"}</button></label>;
     })}</div>) : <Empty text="Publica un producto con precio para personalizarlo." />}</div>
     <div className="portal-admin-ledger"><header><div><span className="portal-eyebrow">MOVIMIENTOS</span><h3>Historial del monedero</h3></div></header>{p.wallet?.movements?.length ? <div className="portal-list">{p.wallet.movements.slice(0, 12).map((entry) => <div className="portal-list-row" key={entry.id}><span className="portal-list-icon"><History size={16} /></span><div className="portal-list-copy"><strong>{movementNames[entry.kind] || entry.kind} · {cash(entry.amount)}</strong><small>{entry.transfer_reference || "Sin referencia"} · {date(entry.created_at)}</small></div></div>)}</div> : <Empty text="No hay movimientos registrados." />}</div>
   </section>;
@@ -590,6 +643,7 @@ function Dialog({ title, onClose, children }) {
   return <div className="portal-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="portal-dialog" role="dialog" aria-modal="true" aria-labelledby="portal-dialog-title"><header><div><span className="portal-eyebrow">PORTAL</span><h2 id="portal-dialog-title">{title}</h2></div><button className="portal-icon-button" aria-label="Cerrar" onClick={onClose}><X size={18} /></button></header>{children}</section></div>;
 }
 function auditLabel(action) {
-  const labels = { customer_profile_changed: "Perfil actualizado", customer_tier_changed: "Nivel de cliente actualizado", customer_price_changed: "Precio personalizado actualizado", renewal_requested: "Renovación solicitada", renewal_request_updated: "Solicitud de renovación actualizada", genderson_credit_exception_changed: "Excepción de crédito modificada", genderson_portal_identity_linked: "Identidad de Genderson vinculada", wallet_entry_recorded: "Movimiento de monedero registrado", wallet_request_resolved: "Solicitud de saldo resuelta", warranty_report_updated: "Garantía actualizada", store_inventory_publication_changed: "Disponibilidad publicada o pausada" };
+  const labels = { customer_profile_changed: "Perfil actualizado", customer_tier_changed: "Nivel de cliente actualizado", customer_price_changed: "Precio personalizado actualizado", store_base_prices_changed: "Precios de tienda actualizados", renewal_requested: "Renovación solicitada", renewal_request_updated: "Solicitud de renovación actualizada", genderson_credit_exception_changed: "Excepción de crédito modificada", genderson_portal_identity_linked: "Identidad de Genderson vinculada", wallet_entry_recorded: "Movimiento de monedero registrado", wallet_request_resolved: "Solicitud de saldo resuelta", warranty_report_updated: "Garantía actualizada", store_inventory_publication_changed: "Disponibilidad publicada o pausada" };
   return labels[action] || action;
 }
+
