@@ -6,7 +6,7 @@ Aplicación React y Vite para la operación comercial y el inventario de Corpora
 
 El portal vive en `/portal`. Los clientes pueden consultar el catálogo, pedir recargas prepago, comprar uno o varios productos en una operación, consultar su historial, accesos, garantías y renovaciones. La administración conserva la aprobación de depósitos, niveles de precio, inventario publicado y seguimiento.
 
-El portal usa el inventario y las funciones de compra ya existentes. La entrega automática se limita a productos publicados con credenciales válidas. Los registros nuevos entran como clientes; administración asigna el nivel de distribuidor. El crédito permanece desactivado salvo autorización administrativa del acuerdo verificado de Genderson.
+El portal usa el inventario y las funciones de compra ya existentes. La entrega automática se limita a productos publicados con credenciales válidas. Los registros nuevos entran como clientes; administración asigna el nivel de distribuidor. El crédito permanece desactivado por defecto. El acuerdo de Genderson solo se habilita después de que administración verifique su identidad y vincule una única cuenta del portal al registro interno existente.
 
 ## Variables del cliente web
 
@@ -25,3 +25,4 @@ npm ci
 npm run lint
 npm run build
 ```
+
