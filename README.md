@@ -4,7 +4,7 @@ Aplicación React y Vite para la operación comercial y el inventario de Corpora
 
 ## Portal de clientes y distribuidores
 
-El portal vive en `/portal`. Los clientes pueden consultar el catálogo, pedir recargas prepago, comprar uno o varios productos en una operación, consultar su historial, accesos, garantías y renovaciones. La administración conserva la aprobación de depósitos, niveles de precio, inventario publicado y seguimiento.
+El portal ocupa la entrada principal de la tienda en línea en `/tienda`; `/portal` se conserva como dirección compatible. La antigua vista de catálogo sigue disponible para administración en `/tienda/catalogo`. Los clientes pueden consultar el catálogo, pedir recargas prepago, comprar uno o varios productos en una operación, consultar su historial, accesos, garantías y renovaciones. La administración conserva la aprobación de depósitos, niveles de precio, inventario publicado y seguimiento.
 
 El portal usa el inventario y las funciones de compra ya existentes. La entrega automática se limita a productos publicados con credenciales válidas. Los registros nuevos entran como clientes; administración asigna el nivel de distribuidor. El crédito permanece desactivado por defecto. El acuerdo de Genderson solo se habilita después de que administración verifique su identidad y vincule una única cuenta del portal al registro interno existente.
 
