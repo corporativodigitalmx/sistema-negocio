@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 18467)
+Total output lines: 590
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, ArrowDownLeft, ArrowRight, BadgeCheck, Bell, Boxes, Check, ChevronRight,
@@ -383,6 +386,14 @@ export default function Portal() {
                 ? Object.assign({}, current, { credit_exception: enabled, credit_limit: enabled ? current.credit_limit : 0, credit_enabled: enabled && current.credit_enabled }) : current);
             });
           }}
+          onGendersonLink={(customer) => {
+            if (!window.confirm("Confirma que verificaste la identidad de Genderson y que esta cuenta corresponde a su registro interno existente.")) return;
+            void adminAction("genderson-link:" + customer.user_id, async () => {
+              await rpc("admin_link_genderson_portal_account", { p_customer_user_id: customer.user_id, p_verified: true });
+              setSelectedCustomer((current) => current?.user_id === customer.user_id
+                ? Object.assign({}, current, { genderson_verified: true }) : current);
+            });
+          }}
           onPrice={setPrice} onResolveWallet={resolveWalletRequest} onCreditLimit={setGendersonCreditLimit}
           onReport={(report, status) => adminAction("report:" + report.id, () => rpc("admin_update_store_report", { p_report_id: report.id, p_status: status, p_response: responseDrafts[report.id] || "" }))}
           onRenewal={(item, status) => adminAction("renewal:" + item.id, () => rpc("admin_update_store_renewal", { p_request_id: item.id, p_status: status, p_response: responseDrafts[item.id] || "" }))}
@@ -416,63 +427,7 @@ function AuthScreen({ mode, form, setForm, message, error, busy, configurationMi
 }
 
 function PageHeader({ eyebrow, title, description, action }) {
-  return <header className="portal-page-heading"><div><span className="portal-eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>{action}</header>;
-}
-
-function CustomerArea(p) {
-  const accounts = p.storeInfo?.accounts || [], reports = p.storeInfo?.reports || [];
-  const content = p.section === "catalog" ? <CatalogPage {...p} />
-    : p.section === "wallet" ? <WalletPage {...p} />
-      : p.section === "products" ? <ProductsPage {...p} />
-        : p.section === "renewals" ? <RenewalsPage {...p} accounts={accounts} />
-          : p.section === "warranty" ? <WarrantyPage {...p} accounts={accounts} reports={reports} />
-            : p.section === "notifications" ? <NotificationsPage {...p} />
-              : p.section === "profile" ? <ProfilePage {...p} />
-                : <HomePage {...p} />;
-  return <div className="portal-customer-area">{content}
-    {p.reportDraft && <Dialog title={"Reportar " + p.reportDraft.service} onClose={() => p.setReportDraft(null)}><form className="portal-form" onSubmit={p.submitReport}><label>Problema<select value={p.reportDraft.problem} onChange={(e) => p.setReportDraft(Object.assign({}, p.reportDraft, { problem: e.target.value }))}>{Object.entries(reportNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Detalles<textarea rows="4" maxLength={1000} required={p.reportDraft.problem === "OTRO"} minLength={p.reportDraft.problem === "OTRO" ? 5 : 0} value={p.reportDraft.details} onChange={(e) => p.setReportDraft(Object.assign({}, p.reportDraft, { details: e.target.value }))} placeholder="Describe qué ocurre" /></label><button className="portal-primary-button" disabled={p.busy === "report"}>{p.busy === "report" ? "Enviando…" : "Enviar reporte"}<Send size={16} /></button></form></Dialog>}
-    {p.renewalDraft && <Dialog title={"Renovar " + p.renewalDraft.service} onClose={() => p.setRenewalDraft(null)}><p className="portal-dialog-copy">Administración revisará la vigencia y te indicará cómo continuar. Esta solicitud no genera un cargo.</p><form className="portal-form" onSubmit={p.submitRenewal}><label>Nota para administración<textarea rows="3" maxLength={1000} value={p.renewalDraft.notes} onChange={(e) => p.setRenewalDraft(Object.assign({}, p.renewalDraft, { notes: e.target.value }))} /></label><button className="portal-primary-button" disabled={p.busy === "renewal"}>{p.busy === "renewal" ? "Enviando…" : "Enviar solicitud"}<Send size={16} /></button></form></Dialog>}
-  </div>;
-}
-
-function HomePage(p) {
-  return <div className="portal-dashboard"><PageHeader eyebrow="TU CUENTA" title={"Hola, " + (p.profile?.full_name || "cliente").split(" ")[0]} description="Administra tus compras, saldo y productos desde este espacio." action={<button className="portal-secondary-button" onClick={() => p.navigate("catalog")}><ShoppingBag size={16} />Explorar catálogo</button>} />
-    <div className="portal-stat-grid"><Stat icon={WalletCards} label="Saldo disponible" value={cash(p.wallet?.balance)} foot="Saldo prepago para tus compras" /><Stat icon={Package} label="Productos comprados" value={String(p.purchases.length)} foot="Consulta accesos y vigencias" /><Stat icon={Clock3} label="Próximos vencimientos" value={String(p.notifications.expiring.length)} foot="Dentro de los próximos 7 días" /><Stat icon={Bell} label="Avisos por revisar" value={String(p.notifications.count)} foot="Recargas, renovaciones y vigencias" /></div>
-    {p.supportUrl && <a className="portal-whatsapp-banner" href={p.supportUrl} target="_blank" rel="noreferrer"><span><Headphones size={20} /></span><div><strong>¿Necesitas ayuda?</strong><small>Escribe al equipo de soporte por WhatsApp.</small></div><ChevronRight size={18} /></a>}
-    <div className="portal-home-grid"><section className="portal-panel"><header><div><span className="portal-eyebrow">ACTIVIDAD RECIENTE</span><h2>Compras recientes</h2></div><button className="portal-link-button" onClick={() => p.navigate("products")}>Ver historial <ArrowRight size={14} /></button></header>{p.purchases.length ? <div className="portal-list">{p.purchases.slice(0, 5).map((item) => <PurchaseRow key={item.sale_id} item={item} />)}</div> : <Empty text="Aún no tienes compras. Explora el catálogo para comenzar." />}</section>
-      <section className="portal-panel"><header><div><span className="portal-eyebrow">TUS PRODUCTOS</span><h2>Vigencias próximas</h2></div><button className="portal-link-button" onClick={() => p.navigate("renewals")}>Renovaciones <ArrowRight size={14} /></button></header>{p.notifications.expiring.length ? <div className="portal-list">{p.notifications.expiring.slice(0, 5).map((item) => <PurchaseRow key={item.sale_id} item={item} />)}</div> : <Empty text="No tienes productos por vencer esta semana." />}</section></div>
-    <div className="portal-trust-note"><ShieldCheck size={16} /><span>Los precios y la disponibilidad se verifican en el servidor al procesar cada compra.</span></div>
-  </div>;
-}
-
-function CatalogPage(p) {
-  return <div><PageHeader eyebrow="COMPRA SEGURA" title="Catálogo" description="Tus precios y la disponibilidad se validan de nuevo al confirmar la compra." action={p.cart.length > 0 && <button className="portal-primary-button compact" onClick={() => document.getElementById("portal-cart")?.scrollIntoView({ behavior: "smooth" })}><ShoppingCart size={16} />Lote ({p.cart.reduce((sum, line) => sum + line.quantity, 0)})</button>} />
-    {p.catalog.length ? <div className="portal-product-grid">{p.catalog.map((item) => {
-      const profiles = Number(item.available_profiles || 0), accounts = Number(item.available_full_accounts || (item.full_account_available ? 1 : 0));
-      return <article className="portal-product-card" key={item.service}>
-        <div className="portal-product-card-head"><span className="portal-product-logo">{item.service.slice(0, 1).toUpperCase()}</span><span className={profiles || accounts ? "portal-stock available" : "portal-stock empty"}><i />{profiles || accounts ? "Disponible" : "Agotado"}</span></div>
-        <small className="portal-product-service">{item.service}</small><h2>{item.store_title || item.service}</h2><p>{item.store_description || "Servicio digital disponible para entrega."}</p>
-        <div className="portal-product-stock">{profiles > 0 && <span>{profiles} perfiles disponibles</span>}{accounts > 0 && <span>{accounts} cuentas completas</span>}</div>
-        {["profile", "full_account"].map((delivery) => {
-          const count = delivery === "profile" ? profiles : accounts;
-          const price = delivery === "profile" ? item.profile_price : item.account_price;
-          const label = delivery === "profile" ? "Perfil" : "Cuenta completa";
-          return <div className="portal-product-options" key={delivery}><div><span>{label}</span><strong>{price == null ? "Consultar" : cash(price)}</strong><small>{count} disponibles</small></div><button disabled={count < 1 || p.busy === "purchase"} onClick={() => p.addToCart(item, delivery)} aria-label={"Añadir " + label + " de " + item.store_title}><Plus size={17} /></button><button className="portal-buy-now" disabled={count < 1 || p.busy === "purchase"} onClick={() => p.checkout([{ service: item.service, title: item.store_title, delivery_type: delivery, quantity: 1, price: Number(price) }])}>Comprar ahora</button></div>;
-        })}
-      </article>;
-    })}</div> : <Empty text="No hay productos publicados con existencias en este momento." />}
-    <section className="portal-panel portal-cart" id="portal-cart"><header><div><span className="portal-eyebrow">PEDIDO</span><h2>Tu lote de compra</h2></div><span className="portal-muted">{p.cart.reduce((sum, line) => sum + line.quantity, 0)} productos</span></header>
-      {p.cart.length ? <div className="portal-cart-body"><div className="portal-cart-lines">{p.cart.map((line) => <div className="portal-cart-line" key={line.key}><div><strong>{line.title}</strong><small>{line.delivery_type === "profile" ? "Perfil" : "Cuenta completa"} · {cash(line.price)} c/u</small></div><div className="portal-quantity"><button aria-label="Restar" onClick={() => line.quantity > 1 ? p.changeQuantity(line.key, line.quantity - 1) : p.remove(line.key)}>−</button><span>{line.quantity}</span><button aria-label="Sumar" disabled={line.quantity >= line.stock} onClick={() => p.changeQuantity(line.key, line.quantity + 1)}>+</button></div><strong>{cash(line.price * line.quantity)}</strong><button className="portal-remove-button" aria-label="Quitar del lote" onClick={() => p.remove(line.key)}><X size={16} /></button></div>)}</div>
-        <div className="portal-cart-checkout"><div><span>Total estimado</span><strong>{cash(p.cartTotal)}</strong><small>Se vuelve a comprobar al comprar.</small></div><label className="portal-payment-select">Forma de pago<select value={p.paymentMethod} onChange={(e) => p.setPaymentMethod(e.target.value)}><option value="balance">Saldo prepago · {cash(p.wallet?.balance)}</option>{p.wallet?.credit_enabled && Number(p.wallet.credit_available) > 0 && <option value="credit">Acuerdo especial · disponible {cash(p.wallet.credit_available)}</option>}</select></label><button className="portal-primary-button" disabled={p.busy === "purchase" || (p.paymentMethod === "balance" && Number(p.wallet?.balance || 0) < p.cartTotal)} onClick={() => p.checkout()}>{p.busy === "purchase" ? "Procesando lote…" : "Confirmar compra"}<ArrowRight size={16} /></button></div>
-      </div> : <Empty text="Añade uno o varios productos para preparar un pedido por lote." />}
-    </section>
-  </div>;
-}
-
-function WalletPage(p) {
-  const wallet = p.wallet || {};
-  return <div><PageHeader eyebrow="SALDO Y MOVIMIENTOS" title="Mi monedero" description="Solicita una recarga y administración acreditará el saldo cuando verifique el depósito." />
-    <div className="portal-wallet-layout"><section className="portal-wallet-balance"><span className="portal-wallet-symbol"><WalletCards size={22} /></span><small>Saldo disponible</small><strong>{cash(wallet.balance)}</strong><p>Tu saldo es prepago y no puede quedar negativo.</p>{wallet.credit_enabled && Number(wallet.credit_available) > 0 && <div className="portal-credit-note"><BadgeCheck size={15} />Acuerdo especial disponible: {cash(wallet.credit_available)}</div>}</section>
+  return <header className="portal-pag…2467 tokens truncated…l-wallet-balance"><span className="portal-wallet-symbol"><WalletCards size={22} /></span><small>Saldo disponible</small><strong>{cash(wallet.balance)}</strong><p>Tu saldo es prepago y no puede quedar negativo.</p>{wallet.credit_enabled && Number(wallet.credit_available) > 0 && <div className="portal-credit-note"><BadgeCheck size={15} />Acuerdo especial disponible: {cash(wallet.credit_available)}</div>}</section>
       <section className="portal-panel"><header><div><span className="portal-eyebrow">SOLICITAR RECARGA</span><h2>Agregar saldo</h2></div></header><form className="portal-form" onSubmit={p.sendTopUp}><label>Importe en MXN<input type="number" min="1" max="999999999.99" step="0.01" required value={p.topUp.amount} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { amount: e.target.value }))} placeholder="500.00" /></label><label>Referencia o nota de transferencia<textarea rows="3" maxLength="1000" value={p.topUp.notes} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { notes: e.target.value }))} placeholder="Banco, fecha y últimos dígitos de la referencia" /></label><button className="portal-primary-button" disabled={p.busy === "topup"}>{p.busy === "topup" ? "Enviando…" : "Enviar solicitud"}<Send size={16} /></button></form></section>
     </div>
     <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">LIBRO DE MOVIMIENTOS</span><h2>Actividad del monedero</h2></div><span className="portal-muted">{wallet.movements?.length || 0} movimientos</span></header>
@@ -537,7 +492,7 @@ function AdminPanel(p) {
     </div>}
     {tab === "customers" && <div className="portal-admin-customers-layout"><section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">CUENTAS</span><h2>Clientes y distribuidores</h2></div><span className="portal-muted">{p.customers.length}</span></header><label className="portal-search"><Search size={16} /><input value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} placeholder="Buscar nombre o correo" /></label>
       {customers.length ? <div className="portal-table-wrap"><table><thead><tr><th>Cliente</th><th>Nivel</th><th>Saldo</th><th>Compras</th><th>Acciones</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer.user_id}><td><strong>{customer.full_name}</strong><small>{customer.email}{customer.email_confirmed ? " · confirmado" : " · pendiente de confirmar"}</small></td><td><select value={customer.tier} disabled={p.busy === "tier:" + customer.user_id} onChange={(e) => p.onTier(customer, e.target.value)}><option value="consumer">Cliente</option><option value="reseller">Distribuidor</option></select></td><td>{cash(customer.balance)}</td><td>{customer.purchase_count || 0} · {cash(customer.sales_total)}</td><td><div className="portal-table-actions"><button className="portal-text-button" onClick={() => p.onSelectCustomer(customer)}>Cuenta / precios</button></div></td></tr>)}</tbody></table></div> : <Empty text="No encontramos clientes con esos datos." />}</section>
-      {p.selectedCustomer && <CustomerAdmin customer={p.selectedCustomer} wallet={p.customerWallet} prices={p.customerPrices} drafts={p.priceDrafts} catalog={p.catalog} busy={p.busy} setDrafts={p.setPriceDrafts} onPrice={p.onPrice} onCredit={p.onCreditException} creditLimitDraft={p.creditLimitDraft} setCreditLimitDraft={p.setCreditLimitDraft} onCreditLimit={p.onCreditLimit} />}
+      {p.selectedCustomer && <CustomerAdmin customer={p.selectedCustomer} wallet={p.customerWallet} prices={p.customerPrices} drafts={p.priceDrafts} catalog={p.catalog} busy={p.busy} setDrafts={p.setPriceDrafts} onPrice={p.onPrice} onCredit={p.onCreditException} onGendersonLink={p.onGendersonLink} creditLimitDraft={p.creditLimitDraft} setCreditLimitDraft={p.setCreditLimitDraft} onCreditLimit={p.onCreditLimit} />}
     </div>}
     {tab === "wallet" && <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">REVISIÓN MANUAL</span><h2>Solicitudes de recarga</h2></div><span className="portal-muted">{pending} pendientes</span></header>{p.walletRequests.length ? <div className="portal-list">{p.walletRequests.map((request) => {
       const customer = p.customers.find((item) => item.user_id === request.customer_user_id), credit = request.kind === "credit";
@@ -553,7 +508,7 @@ function AdminPanel(p) {
 function CustomerAdmin(p) {
   return <section className="portal-panel portal-customer-detail"><header><div><span className="portal-eyebrow">CLIENTE SELECCIONADO</span><h2>{p.customer.full_name}</h2><p>{p.customer.email}</p></div><span className={"portal-tier-badge " + (p.customer.tier === "reseller" ? "reseller" : "")}>{p.customer.tier === "reseller" ? "Distribuidor" : "Cliente"}</span></header>
     <div className="portal-mini-stats"><div><small>Saldo</small><strong>{cash(p.wallet?.balance ?? p.customer.balance)}</strong></div><div><small>Compras</small><strong>{p.customer.purchase_count || 0}</strong></div><div><small>Total vendido</small><strong>{cash(p.customer.sales_total)}</strong></div></div>
-    {p.customer.full_name?.trim().toLowerCase() === "genderson" && <div className="portal-credit-exception"><span><BadgeCheck size={17} />Acuerdo especial de Genderson</span><p>El administrador debe verificar personalmente la identidad y conservar este acuerdo solo para Genderson.</p><button className="portal-secondary-button small" disabled={p.busy === "credit:" + p.customer.user_id} onClick={() => p.onCredit(p.customer, !p.customer.credit_exception)}>{p.customer.credit_exception ? "Desactivar excepción" : "Verificar y conservar excepción"}</button>{p.customer.credit_exception && <><small>Límite: {cash(p.customer.credit_limit)} · usado: {cash(p.customer.credit_used)}</small><label className="portal-credit-limit">Límite acordado en MXN<input type="number" min="0" max="999999999999.99" step="0.01" value={p.creditLimitDraft} onChange={(event) => p.setCreditLimitDraft(event.target.value)} /></label><button className="portal-secondary-button small" disabled={p.busy === "credit-limit:" + p.customer.user_id} onClick={() => p.onCreditLimit(p.customer)}>{p.busy === "credit-limit:" + p.customer.user_id ? "Guardando…" : "Guardar límite"}</button></>}</div>}
+    {p.customer.full_name?.trim().toLowerCase() === "genderson" && <div className="portal-credit-exception"><span><BadgeCheck size={17} />Acuerdo especial de Genderson</span>{!p.customer.genderson_verified ? <><p>Primero vincula esta cuenta con el registro interno existente y verifica la identidad de Genderson.</p><button className="portal-secondary-button small" disabled={p.busy === "genderson-link:" + p.customer.user_id} onClick={() => p.onGendersonLink(p.customer)}>{p.busy === "genderson-link:" + p.customer.user_id ? "Verificando…" : "Vincular perfil interno"}</button></> : <><p>El perfil está vinculado al registro interno de Genderson. El crédito requiere autorización y un límite administrado.</p><button className="portal-secondary-button small" disabled={p.busy === "credit:" + p.customer.user_id} onClick={() => p.onCredit(p.customer, !p.customer.credit_exception)}>{p.customer.credit_exception ? "Desactivar excepción" : "Conservar acuerdo especial"}</button>{p.customer.credit_exception && <><small>Límite: {cash(p.customer.credit_limit)} · usado: {cash(p.customer.credit_used)}</small><label className="portal-credit-limit">Límite acordado en MXN<input type="number" min="0" max="999999999999.99" step="0.01" value={p.creditLimitDraft} onChange={(event) => p.setCreditLimitDraft(event.target.value)} /></label><button className="portal-secondary-button small" disabled={p.busy === "credit-limit:" + p.customer.user_id} onClick={() => p.onCreditLimit(p.customer)}>{p.busy === "credit-limit:" + p.customer.user_id ? "Guardando…" : "Guardar límite"}</button></>}</>}</div>}
     <div className="portal-custom-prices"><div><span className="portal-eyebrow">PRECIOS POR CLIENTE</span><p>Un precio vacío conserva el precio del nivel asignado.</p></div>{p.catalog.length ? p.catalog.map((item) => <div className="portal-custom-price-row" key={item.service}><strong>{item.store_title || item.service}</strong><span>{item.service}</span>{["profile", "full_account"].map((delivery) => {
       const current = p.prices.find((x) => x.service === item.service && x.delivery_type === delivery);
       const key = p.customer.user_id + ":" + item.service + ":" + delivery;
@@ -576,6 +531,7 @@ function Dialog({ title, onClose, children }) {
   return <div className="portal-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="portal-dialog" role="dialog" aria-modal="true" aria-labelledby="portal-dialog-title"><header><div><span className="portal-eyebrow">PORTAL</span><h2 id="portal-dialog-title">{title}</h2></div><button className="portal-icon-button" aria-label="Cerrar" onClick={onClose}><X size={18} /></button></header>{children}</section></div>;
 }
 function auditLabel(action) {
-  const labels = { customer_profile_changed: "Perfil actualizado", customer_tier_changed: "Nivel de cliente actualizado", customer_price_changed: "Precio personalizado actualizado", renewal_requested: "Renovación solicitada", renewal_request_updated: "Solicitud de renovación actualizada", genderson_credit_exception_changed: "Excepción de crédito modificada", wallet_entry_recorded: "Movimiento de monedero registrado", wallet_request_resolved: "Solicitud de saldo resuelta", warranty_report_updated: "Garantía actualizada", store_inventory_publication_changed: "Disponibilidad publicada o pausada" };
+  const labels = { customer_profile_changed: "Perfil actualizado", customer_tier_changed: "Nivel de cliente actualizado", customer_price_changed: "Precio personalizado actualizado", renewal_requested: "Renovación solicitada", renewal_request_updated: "Solicitud de renovación actualizada", genderson_credit_exception_changed: "Excepción de crédito modificada", genderson_portal_identity_linked: "Identidad de Genderson vinculada", wallet_entry_recorded: "Movimiento de monedero registrado", wallet_request_resolved: "Solicitud de saldo resuelta", warranty_report_updated: "Garantía actualizada", store_inventory_publication_changed: "Disponibilidad publicada o pausada" };
   return labels[action] || action;
 }
+
