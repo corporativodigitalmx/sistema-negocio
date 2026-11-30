@@ -60,7 +60,7 @@ export default function Store() {
     if (admin) {
       const { data: editableRows, error: editableError } = await supabase.from("inventario_cuentas")
         .select("id,service,store_title,store_public_profile_price,store_reseller_profile_price,store_public_account_price,store_reseller_account_price")
-        .order("service");
+        .eq("user_id", activeSession.user.id).order("service");
       if (editableError) { setPriceItems([]); setPriceNotice("No se pudo cargar la edición de precios."); }
       else {
         const stockByService = new Map((data || []).map((item) => [item.service, item]));
@@ -131,12 +131,13 @@ export default function Store() {
       store_public_account_price: item.publicAccount,
       store_reseller_account_price: item.resellerAccount,
     };
-    if (Object.values(fields).some((value) => value !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0))) {
-      setPriceNotice("Los precios deben ser números iguales o mayores a cero."); return;
+    if (Object.values(fields).some((value) => value !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 9999999999.99 || Math.round(Number(value) * 100) !== Number(value) * 100))) {
+      setPriceNotice("Los precios deben estar entre $0 y $9,999,999,999.99 y tener hasta dos decimales."); return;
     }
     setSavingPrices((current) => ({ ...current, [item.id]: true })); setPriceNotice("");
-    const payload = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value === "" ? null : Number(value)]));
-    const { error: saveError } = await supabase.from("inventario_cuentas").update(payload).eq("service", item.service);
+    const priceMap = { public_profile: "publicProfile", reseller_profile: "resellerProfile", public_account: "publicAccount", reseller_account: "resellerAccount" };
+    const payload = Object.fromEntries(Object.entries(priceMap).map(([key, field]) => [key, item[field] === "" ? null : Number(item[field])]));
+    const { error: saveError } = await supabase.rpc("admin_set_store_base_prices", { p_service: item.service, p_prices: payload });
     setSavingPrices((current) => ({ ...current, [item.id]: false }));
     if (saveError) { setPriceNotice(`No se pudieron guardar los precios: ${saveError.message}`); return; }
     setPriceNotice(`Precios de ${item.service} guardados.`);
@@ -177,8 +178,8 @@ export default function Store() {
           <p className="store-service">{item.service}</p><h2>{item.store_title}</h2><p className="store-description">{item.store_description || "Servicio digital disponible para entrega."}</p>
           <div className="store-stock-detail">{profilesAvailable ? `${item.available_profiles} perfiles disponibles` : accountAvailable ? "Sin perfiles disponibles" : "Sin existencias disponibles"}{accountAvailable && <span> · {item.available_full_accounts || 1} cuentas completas</span>}</div>
           <div className="store-options">
-            <button type="button" className="store-buy-option" disabled={!profilesAvailable || Boolean(purchaseBusy)} onClick={() => beginPurchase(item, "profile")}><span><strong>Solicitar perfil</strong><small>{profilesAvailable ? `${item.available_profiles} disponibles` : "Stock agotado"}</small></span><b>{item.profile_price == null ? "Consultar" : money(item.profile_price)}</b><ArrowRight size={16} /></button>
-            <button type="button" className="store-buy-option" disabled={!accountAvailable || Boolean(purchaseBusy)} onClick={() => beginPurchase(item, "full_account")}><span><strong>Solicitar cuenta completa</strong><small>{accountAvailable ? `${item.available_full_accounts || 1} disponibles` : "Stock agotado"}</small></span><b>{item.account_price == null ? "Consultar" : money(item.account_price)}</b><ArrowRight size={16} /></button>
+            <button type="button" className="store-buy-option" disabled={!profilesAvailable || !(Number(item.profile_price) > 0) || Boolean(purchaseBusy)} onClick={() => beginPurchase(item, "profile")}><span><strong>Solicitar perfil</strong><small>{profilesAvailable ? `${item.available_profiles} disponibles` : "Stock agotado"}</small></span><b>{Number(item.profile_price) > 0 ? money(item.profile_price) : "Precio por confirmar"}</b><ArrowRight size={16} /></button>
+            <button type="button" className="store-buy-option" disabled={!accountAvailable || !(Number(item.account_price) > 0) || Boolean(purchaseBusy)} onClick={() => beginPurchase(item, "full_account")}><span><strong>Solicitar cuenta completa</strong><small>{accountAvailable ? `${item.available_full_accounts || 1} disponibles` : "Stock agotado"}</small></span><b>{Number(item.account_price) > 0 ? money(item.account_price) : "Precio por confirmar"}</b><ArrowRight size={16} /></button>
           </div>
         </article>;
       })}
@@ -197,3 +198,5 @@ export default function Store() {
     </section></div>}
   </main>;
 }
+
+

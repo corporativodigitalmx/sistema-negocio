@@ -352,3 +352,35 @@
   .portal-login-page { align-items: start; padding: 22px 15px; }
   .portal-custom-price-row { grid-template-columns: 1fr 1fr; }
 }
+
+.portal-inventory-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.portal-inventory-card { min-width: 0; padding: 15px; border: 1px solid var(--portal-line); border-radius: 12px; background: rgba(255, 255, 255, .02); }
+.portal-inventory-card > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.portal-inventory-card > header > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.portal-inventory-card > header h3 { margin: 0; color: #e5eef9; font-size: 12px; }
+.portal-inventory-card > header small { display: block; margin-top: 4px; color: #8298b1; font-size: 8px; }
+.portal-inventory-mark { width: 34px; height: 34px; display: grid; flex: 0 0 34px; place-items: center; border: 1px solid rgba(97, 214, 194, .22); border-radius: 10px; color: var(--portal-accent); background: rgba(97, 214, 194, .08); font-size: 13px; font-weight: 750; }
+.portal-inventory-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+.portal-inventory-counts > div { min-width: 0; padding: 8px; border: 1px solid rgba(160, 184, 216, .09); border-radius: 8px; background: rgba(4, 13, 25, .28); }
+.portal-inventory-counts strong, .portal-inventory-counts small { display: block; }
+.portal-inventory-counts strong { color: #dbe9f7; font-size: 12px; }
+.portal-inventory-counts small { margin-top: 3px; color: #8297af; font-size: 7px; line-height: 1.4; }
+.portal-inventory-prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.portal-inventory-prices > strong { grid-column: 1 / -1; margin-bottom: -2px; color: #c4d4e6; font-size: 9px; }
+.portal-inventory-prices label { display: grid; gap: 5px; min-width: 0; color: #9eb1c8; font-size: 8px; }
+.portal-inventory-prices label small { overflow: hidden; color: #71869f; font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
+.portal-inventory-prices input { width: 100%; min-width: 0; min-height: 32px; padding: 7px 8px; border: 1px solid rgba(146, 169, 199, .2); border-radius: 7px; outline: none; color: #e4eef9; background: #091524; font-size: 9px; }
+.portal-inventory-prices input:focus { border-color: rgba(97, 214, 194, .55); box-shadow: 0 0 0 3px rgba(97, 214, 194, .08); }
+.portal-inventory-help { margin: 10px 0 0; color: #758ba5; font-size: 8px; line-height: 1.55; }
+.portal-inventory-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; margin-top: 12px; }
+
+@media (max-width: 1120px) {
+  .portal-inventory-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 620px) {
+  .portal-inventory-card { padding: 12px; }
+  .portal-inventory-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .portal-inventory-counts > div:last-child { grid-column: 1 / -1; }
+  .portal-inventory-actions > button { flex: 1 1 auto; }
+}
+
