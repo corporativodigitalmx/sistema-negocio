@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, ArrowDownLeft, ArrowRight, BadgeCheck, Bell, Boxes, Check, ChevronRight,
-  CircleAlert, Clock3, CreditCard, FileText, Headphones, History, LayoutDashboard,
+  CircleAlert, Clock3, Copy, CreditCard, Headphones, History, LayoutDashboard,
   LifeBuoy, LogOut, Menu, Package, Plus, RefreshCw, Search, Send, ShieldCheck,
   ShoppingBag, ShoppingCart, UserRound, WalletCards, X
 } from "lucide-react";
@@ -494,8 +494,14 @@ function ProductsPage(p) {
   return <div><PageHeader eyebrow="TUS ACCESOS" title="Mis productos" description="Consulta el historial y muestra tus datos mientras el producto siga vigente." action={<button className="portal-secondary-button" onClick={() => p.navigate("catalog")}><ShoppingBag size={16} />Comprar productos</button>} />
     {p.purchases.length ? <div className="portal-purchase-grid">{p.purchases.map((item) => {
       const receipt = p.receiptBySale[item.sale_id], hasAccess = receipt?.access_username && receipt?.access_password;
+      const copyText = [
+        `${String(item.service || "Plataforma").trim().toUpperCase()} - ${item.delivery_type === "full_account" ? "CUENTA COMPLETA" : receipt?.profile_name || item.profile_name || "PERFIL"}`,
+        `Vence: ${date(receipt?.expires_on || item.expires_on)}`,
+        `Usuario / correo: ${receipt?.access_username || ""}`,
+        `Contraseña: ${receipt?.access_password || ""}`,
+      ].join("\n");
       return <article className="portal-purchase-card" key={item.sale_id}><div className="portal-purchase-card-top"><span className="portal-product-logo">{(item.service || "P").slice(0, 1).toUpperCase()}</span><span className={"portal-status " + item.state}>{item.state === "active" ? "Activo" : item.state === "expiring" ? "Por vencer" : item.state === "expired" ? "Vencido" : item.state === "cancelled" ? "Cancelado" : "Inactivo"}</span></div><small>{item.service}</small><h2>{item.profile_name || (item.delivery_type === "full_account" ? "Cuenta completa" : "Perfil")}</h2><div className="portal-purchase-meta"><span><Clock3 size={14} />Vence {date(item.expires_on)}</span><span><CreditCard size={14} />{cash(item.amount)}</span></div>
-        {receipt?.loaded && <div className="portal-credentials">{item.delivery_type !== "full_account" && <p>Perfil asignado: <strong>{receipt.profile_name || item.profile_name || "Pendiente de asignación"}</strong></p>}{hasAccess ? <><div><span>Usuario</span><strong>{receipt.access_username}</strong><button onClick={() => p.copy(receipt.access_username, "Usuario")}><FileText size={14} />Copiar</button></div><div><span>Contraseña</span><strong>{receipt.access_password}</strong><button onClick={() => p.copy(receipt.access_password, "Contraseña")}><FileText size={14} />Copiar</button></div></> : <p>Los datos de acceso no están disponibles porque el producto venció o fue cerrado.</p>}</div>}
+        {receipt?.loaded && <div className="portal-credentials">{item.delivery_type !== "full_account" && <p>Perfil asignado: <strong>{receipt.profile_name || item.profile_name || "Pendiente de asignación"}</strong></p>}{hasAccess ? <><div><span>Usuario / correo</span><strong>{receipt.access_username}</strong></div><div><span>Contraseña</span><strong>{receipt.access_password}</strong></div><button type="button" className="portal-copy-access" onClick={() => p.copy(copyText, "Acceso completo")}><Copy size={14} />Copiar acceso completo</button></> : <p>Los datos de acceso no están disponibles porque el producto venció o fue cerrado.</p>}</div>}
         <div className="portal-purchase-actions"><button className="portal-secondary-button small" disabled={p.busy === "receipt:" + item.sale_id} onClick={() => p.loadReceipt(item.sale_id)}>{receipt?.loaded ? "Ocultar acceso" : "Ver acceso"}<ChevronRight size={14} /></button>{item.assignment_id && item.state !== "cancelled" && <button className="portal-text-button" onClick={() => p.navigate(item.state === "active" || item.state === "expiring" ? "renewals" : "catalog")}>{item.state === "active" || item.state === "expiring" ? "Solicitar renovación" : "Volver a comprar"}<ArrowRight size={14} /></button>}</div>
       </article>;
     })}</div> : <Empty text="Aún no hay productos en tu historial." />}
