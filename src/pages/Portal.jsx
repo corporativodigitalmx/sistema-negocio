@@ -48,7 +48,7 @@ export default function Portal() {
   const [cart, setCart] = useState([]), [paymentMethod, setPaymentMethod] = useState("balance"), [receiptBySale, setReceiptBySale] = useState({});
   const [topUp, setTopUp] = useState({ amount: "", notes: "" }), [profileDraft, setProfileDraft] = useState({ full_name: "", whatsapp: "" });
   const [reportDraft, setReportDraft] = useState(null), [renewalDraft, setRenewalDraft] = useState(null);
-  const [adminData, setAdminData] = useState({ customers: [], walletRequests: [], reports: [], accounts: [], renewals: [], audit: [], catalog: [] });
+  const [adminData, setAdminData] = useState({ customers: [], walletRequests: [], reports: [], accounts: [], renewals: [], audit: [], catalog: [], inventory: [] });
   const [selectedCustomer, setSelectedCustomer] = useState(null), [customerWallet, setCustomerWallet] = useState(null), [customerPrices, setCustomerPrices] = useState([]);
   const [priceDrafts, setPriceDrafts] = useState({}), [referenceDrafts, setReferenceDrafts] = useState({}), [responseDrafts, setResponseDrafts] = useState({}), [creditLimitDraft, setCreditLimitDraft] = useState("");
   const pendingCheckout = useRef(null);
@@ -81,9 +81,31 @@ export default function Portal() {
             rpc("admin_store_reports"), rpc("admin_store_customer_accounts"),
             rpc("get_store_renewals"), rpc("admin_get_store_portal_audit", { p_limit: 100 }),
             supabase.from("public_store_catalog").select("*").order("service"),
+            supabase.from("inventario_cuentas")
+              .select("service,store_title,store_published,store_public_profile_price,store_reseller_profile_price,store_public_account_price,store_reseller_account_price")
+              .eq("user_id", session.user.id).order("service"),
           ]);
           if (results[6].error) throw results[6].error;
+          if (results[7].error) throw results[7].error;
           if (!active) return;
+          const inventoryByService = new Map();
+          for (const row of results[7].data || []) {
+            const service = String(row.service || "").trim();
+            if (!service) continue;
+            const item = inventoryByService.get(service) || {
+              service, store_title: row.store_title?.trim() || service,
+              published_accounts: 0, unpublished_accounts: 0, unpublished_priced_accounts: 0,
+            };
+            if (row.store_title?.trim() && item.store_title === service) item.store_title = row.store_title.trim();
+            const hasBasePrice = [row.store_public_profile_price, row.store_reseller_profile_price,
+              row.store_public_account_price, row.store_reseller_account_price].some((price) => Number(price) > 0);
+            if (row.store_published) item.published_accounts += 1;
+            else {
+              item.unpublished_accounts += 1;
+              if (hasBasePrice) item.unpublished_priced_accounts += 1;
+            }
+            inventoryByService.set(service, item);
+          }
           setAdminData({
             customers: Array.isArray(results[0]) ? results[0] : [],
             walletRequests: Array.isArray(results[1]) ? results[1] : [],
@@ -92,6 +114,7 @@ export default function Portal() {
             renewals: Array.isArray(results[4]) ? results[4] : [],
             audit: Array.isArray(results[5]) ? results[5] : [],
             catalog: results[6].data || [],
+            inventory: [...inventoryByService.values()],
           });
           if (section !== "admin") setSection("admin");
         } else {
@@ -369,7 +392,7 @@ export default function Portal() {
         {isAdmin ? <AdminPanel
           busy={busy} customers={adminData.customers} walletRequests={adminData.walletRequests}
           reports={adminData.reports} accounts={adminData.accounts} renewals={adminData.renewals}
-          audit={adminData.audit} catalog={adminData.catalog} selectedCustomer={selectedCustomer}
+          audit={adminData.audit} catalog={adminData.catalog} inventory={adminData.inventory} selectedCustomer={selectedCustomer}
           customerWallet={customerWallet} customerPrices={customerPrices} priceDrafts={priceDrafts} creditLimitDraft={creditLimitDraft} setCreditLimitDraft={setCreditLimitDraft}
           referenceDrafts={referenceDrafts} responseDrafts={responseDrafts}
           setReferenceDrafts={setReferenceDrafts} setResponseDrafts={setResponseDrafts}
@@ -394,7 +417,12 @@ export default function Portal() {
           onPrice={setPrice} onResolveWallet={resolveWalletRequest} onCreditLimit={setGendersonCreditLimit}
           onReport={(report, status) => adminAction("report:" + report.id, () => rpc("admin_update_store_report", { p_report_id: report.id, p_status: status, p_response: responseDrafts[report.id] || "" }))}
           onRenewal={(item, status) => adminAction("renewal:" + item.id, () => rpc("admin_update_store_renewal", { p_request_id: item.id, p_status: status, p_response: responseDrafts[item.id] || "" }))}
-          onPublish={(service, publish) => adminAction("publish:" + service, () => rpc("admin_set_store_inventory", { p_service: service, p_publish: publish }))}
+          onPublish={(service, publish) => adminAction("publish:" + service, async () => {
+            const updatedCount = Number(await rpc("admin_set_store_inventory", { p_service: service, p_publish: publish }));
+            if (!updatedCount) throw new Error(publish
+              ? "No se publicó ninguna cuenta. Verifica que tenga usuario y contraseña guardados, siga vigente, tenga espacio disponible y tenga precio base mayor a cero."
+              : "No había cuentas publicadas para pausar.");
+          })}
         /> : <CustomerArea {...customerProps} />}
       </div>
     </div>
@@ -559,7 +587,7 @@ function AdminPanel(p) {
     })}</div> : <Empty text="No hay solicitudes por revisar." />}</section>}
     {tab === "reports" && <section className="portal-panel"><header><div><span className="portal-eyebrow">GARANTÍAS</span><h2>Reportes de clientes</h2></div><span className="portal-muted">{p.reports.length} registros</span></header>{p.reports.length ? <div className="portal-admin-cards">{p.reports.map((report) => <article className="portal-admin-card" key={report.id}><div className="portal-admin-card-head"><span className="portal-list-icon"><LifeBuoy size={17} /></span><span className={"portal-status " + report.status}>{report.status === "resolved" ? "Resuelto" : report.status === "in_progress" ? "En atención" : "Abierto"}</span></div><h3>{report.customer_name} · {report.service}</h3><p>{reportNames[report.problem] || report.problem}</p><small>{report.details || "Sin detalles"} · {date(report.created_at)}</small><textarea rows="3" value={p.responseDrafts[report.id] ?? report.response ?? ""} onChange={(e) => p.setResponseDrafts((state) => Object.assign({}, state, { [report.id]: e.target.value }))} placeholder="Respuesta para el cliente" /><div className="portal-admin-card-actions"><button className="portal-secondary-button small" disabled={p.busy === "report:" + report.id} onClick={() => p.onReport(report, "in_progress")}>En atención</button><button className="portal-primary-button compact" disabled={p.busy === "report:" + report.id} onClick={() => p.onReport(report, "resolved")}>Resolver</button></div></article>)}</div> : <Empty text="No hay reportes de garantía." />}</section>}
     {tab === "renewals" && <section className="portal-panel"><header><div><span className="portal-eyebrow">RENOVACIONES</span><h2>Solicitudes de renovación</h2></div><span className="portal-muted">{openRenewals} abiertas</span></header>{p.renewals.length ? <div className="portal-admin-cards">{p.renewals.map((item) => <article className="portal-admin-card" key={item.id}><div className="portal-admin-card-head"><span className="portal-list-icon"><RefreshCw size={17} /></span><span className={"portal-status " + item.status}>{renewalNames[item.status] || item.status}</span></div><h3>{item.customer_name} · {item.service}</h3><p>{item.profile_name} · Vence {date(item.expires_on)}</p><small>{item.notes || "Sin nota"} · {date(item.created_at)}</small><textarea rows="3" value={p.responseDrafts[item.id] ?? item.response ?? ""} onChange={(e) => p.setResponseDrafts((state) => Object.assign({}, state, { [item.id]: e.target.value }))} placeholder="Respuesta o seguimiento" /><div className="portal-admin-card-actions">{item.status === "pending" && <button className="portal-secondary-button small" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "approved")}>Tomar solicitud</button>}{item.status !== "completed" && item.status !== "rejected" && <><button className="portal-text-button danger" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "rejected")}>Rechazar</button><button className="portal-primary-button compact" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "completed")}>Marcar atendida</button></>}</div></article>)}</div> : <Empty text="No hay solicitudes de renovación." />}</section>}
-    {tab === "inventory" && <section className="portal-panel"><header><div><span className="portal-eyebrow">DISTRIBUCIÓN AUTORIZADA</span><h2>Publicación y disponibilidad</h2><p>Solo el inventario que administración publica y que tiene accesos guardados puede venderse automáticamente.</p></div><a className="portal-link-button" href="/tienda/catalogo" target="_blank" rel="noreferrer">Editar precios base <ArrowRight size={14} /></a></header>{p.catalog.length ? <div className="portal-list">{p.catalog.map((item) => <div className="portal-list-row" key={item.service}><span className="portal-list-icon"><Boxes size={17} /></span><div className="portal-list-copy"><strong>{item.store_title || item.service}</strong><small>{item.available_profiles || 0} perfiles · {item.available_full_accounts || 0} cuentas completas · {cash(item.profile_price)} perfil</small></div><span className={item.available_profiles || item.full_account_available ? "portal-stock available" : "portal-stock empty"}><i />{item.available_profiles || item.full_account_available ? "Disponible" : "Agotado"}</span><button className="portal-secondary-button small" disabled={p.busy === "publish:" + item.service} onClick={() => p.onPublish(item.service, false)}>Pausar</button><button className="portal-primary-button compact" disabled={p.busy === "publish:" + item.service} onClick={() => p.onPublish(item.service, true)}>Publicar</button></div>)}</div> : <Empty text="No hay productos publicados. Guarda los accesos autorizados y publica el servicio desde aquí." />}</section>}
+    {tab === "inventory" && <section className="portal-panel"><header><div><span className="portal-eyebrow">DISTRIBUCIÓN AUTORIZADA</span><h2>Publicación y disponibilidad</h2><p>Publica las cuentas propias del inventario cuando estén completas, vigentes y tengan precio base.</p></div><a className="portal-link-button" href="/tienda/catalogo" target="_blank" rel="noreferrer">Editar precios base <ArrowRight size={14} /></a></header>{p.inventory.length ? <div className="portal-list">{p.inventory.map((item) => <div className="portal-list-row" key={item.service}><span className="portal-list-icon"><Boxes size={17} /></span><div className="portal-list-copy"><strong>{item.store_title || item.service}</strong><small>{item.unpublished_accounts} sin publicar · {item.unpublished_priced_accounts} con precio · {item.published_accounts} publicadas</small></div><span className={item.published_accounts ? "portal-stock available" : "portal-stock empty"}><i />{item.published_accounts ? "Publicado" : "Sin publicar"}</span><button className="portal-secondary-button small" disabled={p.busy === "publish:" + item.service || item.published_accounts === 0} onClick={() => p.onPublish(item.service, false)}>Pausar</button><button className="portal-primary-button compact" title={item.unpublished_priced_accounts === 0 ? "Configura primero un precio base para las cuentas sin publicar." : ""} disabled={p.busy === "publish:" + item.service || item.unpublished_accounts === 0 || item.unpublished_priced_accounts === 0} onClick={() => p.onPublish(item.service, true)}>Publicar nuevas</button></div>)}</div> : <Empty text="No hay cuentas en el inventario de esta administración. Agrega cuentas y guarda sus accesos para publicarlas." />}</section>}
     {tab === "audit" && <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">TRAZABILIDAD</span><h2>Auditoría administrativa</h2></div><span className="portal-muted">{p.audit.length} eventos recientes</span></header>{p.audit.length ? <div className="portal-table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Cliente</th><th>Detalle</th></tr></thead><tbody>{p.audit.map((entry) => <tr key={entry.id}><td>{date(entry.created_at)}</td><td>{auditLabel(entry.action)}</td><td>{entry.customer_name || "—"}</td><td><code>{JSON.stringify(entry.details || {})}</code></td></tr>)}</tbody></table></div> : <Empty text="Aún no hay cambios administrativos registrados." />}</section>}
   </div>;
 }
