@@ -53,6 +53,28 @@ create table if not exists private.store_portal_credit_allowlist (
   authorized_at timestamptz not null default now()
 );
 
+-- The existing internal Genderson client has no portal identity. Seed its
+-- canonical row only when the name resolves to exactly one unlinked client.
+create table if not exists private.store_portal_genderson_identity (
+  internal_client_id uuid primary key references public.clients(id) on delete restrict,
+  customer_user_id uuid unique references public.store_customer_profiles(user_id) on delete set null,
+  verified_by uuid references auth.users(id),
+  verified_at timestamptz
+);
+do $seed_genderson$
+declare v_matches integer;
+begin
+  select count(*) into v_matches from public.clients c
+    where lower(btrim(coalesce(c.full_name, ''))) = 'genderson' and c.auth_user_id is null;
+  if v_matches = 1 then
+    insert into private.store_portal_genderson_identity(internal_client_id)
+      select c.id from public.clients c
+      where lower(btrim(coalesce(c.full_name, ''))) = 'genderson' and c.auth_user_id is null
+      on conflict (internal_client_id) do nothing;
+  end if;
+end
+$seed_genderson$;
+
 -- Customer type is assigned only by administration. Auth metadata is user
 -- editable and must never grant reseller pricing.
 create or replace function public.create_user_access_for_auth_user()
@@ -95,9 +117,11 @@ alter table private.store_portal_batch_purchases enable row level security;
 alter table private.store_portal_renewal_requests enable row level security;
 alter table private.store_portal_audit enable row level security;
 alter table private.store_portal_credit_allowlist enable row level security;
+alter table private.store_portal_genderson_identity enable row level security;
 revoke all on private.store_portal_customer_prices, private.store_portal_batch_purchases,
   private.store_portal_renewal_requests, private.store_portal_audit,
-  private.store_portal_credit_allowlist from public, anon, authenticated;
+  private.store_portal_credit_allowlist, private.store_portal_genderson_identity
+  from public, anon, authenticated;
 
 create or replace function private.audit_store_wallet_entry()
 returns trigger
@@ -318,6 +342,8 @@ begin
         coalesce(w.credit_limit, 0) as credit_limit,
         private.store_credit_debt(p.user_id) as credit_used,
         coalesce(w.credit_enabled, false) as credit_enabled,
+        exists(select 1 from private.store_portal_genderson_identity x
+          where x.customer_user_id = p.user_id and x.verified_by is not null) as genderson_verified,
         exists(select 1 from private.store_portal_credit_allowlist x where x.customer_user_id = p.user_id) as credit_exception,
         stats.purchase_count,
         stats.sales_total
@@ -517,6 +543,60 @@ create trigger store_portal_credit_purchase_guard
   before insert on private.store_wallet_entries
   for each row execute function private.prevent_unapproved_store_credit();
 
+create or replace function private.admin_link_genderson_portal_account(
+  p_customer_user_id uuid, p_verified boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = 'pg_catalog'
+as $function$
+declare v_internal_client_id uuid;
+begin
+  if auth.uid() is null or not public.is_superadmin() then
+    raise exception 'Solo administración puede verificar el vínculo de Genderson' using errcode = '42501';
+  end if;
+  if p_verified is distinct from true then
+    raise exception 'Confirma que verificaste la identidad de Genderson' using errcode = '42501';
+  end if;
+  if not exists (
+    select 1 from public.store_customer_profiles p join auth.users u on u.id = p.user_id
+    where p.user_id = p_customer_user_id and lower(btrim(p.full_name)) = 'genderson'
+      and u.email_confirmed_at is not null
+  ) then
+    raise exception 'La cuenta debe tener el nombre verificado y el correo confirmado' using errcode = '42501';
+  end if;
+  select x.internal_client_id into v_internal_client_id
+    from private.store_portal_genderson_identity x
+    where x.customer_user_id is null or x.customer_user_id = p_customer_user_id
+    order by (x.customer_user_id = p_customer_user_id) desc
+    limit 1 for update;
+  if v_internal_client_id is null then
+    raise exception 'No se encontró un registro interno único y disponible para Genderson' using errcode = '42501';
+  end if;
+  update private.store_portal_genderson_identity
+    set customer_user_id = p_customer_user_id, verified_by = auth.uid(), verified_at = now()
+    where internal_client_id = v_internal_client_id;
+  insert into private.store_portal_audit(actor_id, customer_user_id, action, details)
+    values (auth.uid(), p_customer_user_id, 'genderson_portal_identity_linked',
+      jsonb_build_object('internal_client_id', v_internal_client_id));
+  return jsonb_build_object('customer_user_id', p_customer_user_id,
+    'internal_client_id', v_internal_client_id, 'verified', true);
+end
+$function$;
+revoke all on function private.admin_link_genderson_portal_account(uuid, boolean) from public, anon;
+grant execute on function private.admin_link_genderson_portal_account(uuid, boolean) to authenticated;
+
+create or replace function public.admin_link_genderson_portal_account(
+  p_customer_user_id uuid, p_verified boolean default false
+)
+returns jsonb
+language sql
+set search_path = 'pg_catalog'
+as $function$ select private.admin_link_genderson_portal_account(p_customer_user_id, p_verified); $function$;
+revoke all on function public.admin_link_genderson_portal_account(uuid, boolean) from public, anon;
+grant execute on function public.admin_link_genderson_portal_account(uuid, boolean) to authenticated;
+
 create or replace function private.admin_allow_genderson_credit(
   p_customer_user_id uuid, p_enabled boolean, p_verified boolean default false
 )
@@ -532,14 +612,16 @@ begin
   if p_enabled and p_verified is distinct from true then
     raise exception 'Confirma que verificaste la identidad de Genderson' using errcode = '42501';
   end if;
-  if p_enabled is null or not exists (
-    select 1 from public.store_customer_profiles p
-    join public.clients c on c.auth_user_id = p.user_id
-    where p.user_id = p_customer_user_id
+  if p_enabled is null then
+    raise exception 'Indica si deseas conservar o quitar el acuerdo especial';
+  end if;
+  if p_enabled and not exists (
+    select 1 from private.store_portal_genderson_identity x
+    join public.store_customer_profiles p on p.user_id = x.customer_user_id
+    where p.user_id = p_customer_user_id and x.verified_by is not null
       and lower(btrim(p.full_name)) = 'genderson'
-      and lower(btrim(c.full_name)) = 'genderson'
   ) then
-    raise exception 'El crédito especial solo puede asociarse al perfil verificado de Genderson' using errcode = '42501';
+    raise exception 'Primero vincula y verifica la cuenta con el registro interno de Genderson' using errcode = '42501';
   end if;
   if p_enabled then
     insert into private.store_portal_credit_allowlist(customer_user_id, authorized_by)
@@ -940,4 +1022,5 @@ end
 $function$;
 revoke all on function private.get_store_purchases(boolean, integer) from public, anon;
 grant execute on function private.get_store_purchases(boolean, integer) to authenticated;
+
 
