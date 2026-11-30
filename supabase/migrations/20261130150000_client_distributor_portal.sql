@@ -682,7 +682,7 @@ begin
   if v_actor is null or not exists(select 1 from public.store_customer_profiles where user_id = v_actor) then
     raise exception 'Inicia sesión como cliente del portal' using errcode = '42501';
   end if;
-  if p_request_id is null or p_payment_method not in ('balance', 'credit')
+  if p_request_id is null or p_payment_method is null or p_payment_method not in ('balance', 'credit')
     or jsonb_typeof(p_items) is distinct from 'array'
     or jsonb_array_length(p_items) not between 1 and 20 then
     raise exception 'El lote de compra no es válido';
@@ -702,8 +702,8 @@ begin
       raise exception 'La cantidad o el precio de una línea no es válido';
     end;
     if char_length(v_service) not between 1 and 100
-      or v_delivery not in ('profile', 'full_account')
-      or v_quantity not between 1 and 10
+      or v_delivery is null or v_delivery not in ('profile', 'full_account')
+      or v_quantity is null or v_quantity not between 1 and 10
       or v_expected is null or v_expected::text = 'NaN'
       or v_expected < 0 or v_expected > 999999999.99
       or v_expected <> round(v_expected, 2) then
