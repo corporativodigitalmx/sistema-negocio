@@ -5,7 +5,7 @@ import {
   LifeBuoy, LogOut, Menu, Package, Plus, RefreshCw, Search, Send, ShieldCheck,
   ShoppingBag, ShoppingCart, UserRound, WalletCards, X
 } from "lucide-react";
-import { supabase } from "../lib/supabaseClient";
+import { supabase, supabasePreviewConfigMissing } from "../lib/supabaseClient";
 import "./Portal.css";
 
 const money = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
@@ -342,7 +342,7 @@ export default function Portal() {
     });
   }
 
-  if (!session) return <AuthScreen mode={authMode} form={authForm} setForm={setAuthForm} message={authMessage} error={authError} busy={busy === "auth"} onSubmit={submitAuth} onReset={resetPassword} onMode={(mode) => { setAuthMode(mode); setAuthMessage(""); setAuthError(""); }} />;
+  if (!session) return <AuthScreen mode={authMode} form={authForm} setForm={setAuthForm} message={authMessage} error={authError} busy={busy === "auth"} configurationMissing={supabasePreviewConfigMissing} onSubmit={submitAuth} onReset={resetPassword} onMode={(mode) => { setAuthMode(mode); setAuthMessage(""); setAuthError(""); }} />;
   if (loading) return <div className="portal-loading"><div className="portal-spinner" /><p>Preparando tu portal…</p></div>;
   if (error && !profile && !isAdmin) return <main className="portal-login-page"><section className="portal-auth-card"><Brand /><CircleAlert /><h1>No pudimos abrir el portal</h1><p className="portal-feedback error">{error}</p><button className="portal-primary-button" onClick={signOut}>Cerrar sesión</button></section></main>;
 
@@ -395,20 +395,21 @@ export default function Portal() {
 
 function Brand() { return <div className="portal-brand"><span className="portal-brand-mark">CD</span><span>Corporativo <b>Digital</b></span></div>; }
 
-function AuthScreen({ mode, form, setForm, message, error, busy, onSubmit, onReset, onMode }) {
+function AuthScreen({ mode, form, setForm, message, error, busy, configurationMissing, onSubmit, onReset, onMode }) {
   const title = mode === "register" ? "Crea tu cuenta" : mode === "recovery" ? "Actualiza tu contraseña" : "Bienvenido de vuelta";
   return <main className="portal-login-page"><div className="portal-auth-layout">
     <section className="portal-auth-intro"><Brand /><span className="portal-eyebrow">CLIENTES Y DISTRIBUIDORES</span><h1>Compra y administra tus productos desde un solo lugar.</h1><p>Consulta existencias, paga con saldo prepago y revisa tus accesos, renovaciones y solicitudes de soporte.</p><div className="portal-auth-points"><span><ShieldCheck size={17} />Compras protegidas</span><span><WalletCards size={17} />Saldo y movimientos claros</span><span><Boxes size={17} />Disponibilidad actualizada</span></div></section>
     <section className="portal-auth-card"><div className="portal-auth-card-head"><span className="portal-auth-icon"><UserRound size={18} /></span><span className="portal-eyebrow">PORTAL PRIVADO</span></div><h2>{title}</h2><p>{mode === "register" ? "Confirma tu correo para activar tu acceso." : mode === "recovery" ? "Elige una contraseña nueva para tu cuenta." : "Entra para revisar tu saldo y tus productos."}</p>
+      {configurationMissing && <p className="portal-feedback error" role="status">Este preview está aislado de producción. Falta conectar una base de prueba para habilitar el acceso.</p>}
       <form onSubmit={onSubmit}>
         {mode === "register" && <><label>Nombre completo<input autoComplete="name" minLength={2} maxLength={120} required value={form.name} onChange={(e) => setForm(Object.assign({}, form, { name: e.target.value }))} /></label><label>WhatsApp<input autoComplete="tel" type="tel" minLength={8} maxLength={24} required value={form.whatsapp} onChange={(e) => setForm(Object.assign({}, form, { whatsapp: e.target.value }))} placeholder="+52 744 000 0000" /></label></>}
         {mode !== "recovery" && <label>Correo electrónico<input autoComplete="email" type="email" required value={form.email} onChange={(e) => setForm(Object.assign({}, form, { email: e.target.value }))} placeholder="tu@correo.com" /></label>}
         <label>{mode === "recovery" ? "Nueva contraseña" : "Contraseña"}<input autoComplete={mode === "register" || mode === "recovery" ? "new-password" : "current-password"} type="password" minLength={8} required value={form.password} onChange={(e) => setForm(Object.assign({}, form, { password: e.target.value }))} /></label>
         {error && <p className="portal-feedback error" role="alert">{error}</p>}{message && <p className="portal-feedback success" role="status">{message}</p>}
-        <button className="portal-primary-button" type="submit" disabled={busy}>{busy ? "Un momento…" : mode === "register" ? "Crear cuenta" : mode === "recovery" ? "Actualizar contraseña" : "Iniciar sesión"}<ArrowRight size={16} /></button>
+        <button className="portal-primary-button" type="submit" disabled={busy || configurationMissing}>{busy ? "Un momento…" : mode === "register" ? "Crear cuenta" : mode === "recovery" ? "Actualizar contraseña" : "Iniciar sesión"}<ArrowRight size={16} /></button>
       </form>
-      {mode === "login" && <button className="portal-text-button" onClick={onReset}>¿Olvidaste tu contraseña?</button>}
-      {mode !== "recovery" && <button className="portal-auth-switch" onClick={() => onMode(mode === "register" ? "login" : "register")}>{mode === "register" ? "¿Ya tienes cuenta? Inicia sesión" : "¿Aún no tienes cuenta? Regístrate"}</button>}
+      {mode === "login" && <button className="portal-text-button" disabled={configurationMissing} onClick={onReset}>¿Olvidaste tu contraseña?</button>}
+      {mode !== "recovery" && <button className="portal-auth-switch" disabled={configurationMissing} onClick={() => onMode(mode === "register" ? "login" : "register")}>{mode === "register" ? "¿Ya tienes cuenta? Inicia sesión" : "¿Aún no tienes cuenta? Regístrate"}</button>}
       {supportUrl && <a className="portal-auth-support" href={supportUrl} target="_blank" rel="noreferrer"><Headphones size={15} />¿Necesitas ayuda? Escríbenos</a>}
     </section>
   </div></main>;

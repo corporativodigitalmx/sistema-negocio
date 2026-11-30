@@ -12,7 +12,7 @@ El portal usa el inventario y las funciones de compra ya existentes. La entrega 
 
 Configura la URL y la clave publicable de un proyecto Supabase aislado para desarrollo o preview usando `.env.example` como guía. No pongas claves `service_role` ni credenciales de base de datos en variables `VITE_`.
 
-Vercel marca sus previews con `VERCEL_ENV=preview`; el cliente de Supabase rechaza el build/runtime si falta la configuración aislada o si apunta al proyecto de producción. El teléfono de soporte configurable por `VITE_SUPPORT_WHATSAPP` usa el número autorizado `527442630170` como valor inicial.
+Vercel marca sus previews con `VERCEL_ENV=preview`; si falta la configuración aislada o apunta al proyecto de producción, el portal muestra una pantalla de preview sin conexión y nunca recurre a producción. El teléfono de soporte configurable por `VITE_SUPPORT_WHATSAPP` usa el número autorizado `527442630170` como valor inicial.
 
 ## Migración del portal
 
