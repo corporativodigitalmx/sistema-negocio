@@ -78,7 +78,7 @@ function App() {
   }
 
   // 🔐 Si no hay sesión → LOGIN
-  if (window.location.pathname === "/portal" || window.location.pathname === "/portal/" || window.location.pathname === "/portal/admin") {
+  if (["/portal", "/portal/", "/portal/admin", "/tienda", "/tienda/", "/tienda/admin", "/tienda/admin/"].includes(window.location.pathname)) {
     return <Portal />;
   }
 
@@ -86,7 +86,7 @@ function App() {
     return <Login initialMode="recovery" onRecoveryComplete={() => setPasswordRecovery(false)} />;
   }
 
-  if (window.location.pathname === "/tienda") return <Store />;
+  if (["/tienda/catalogo", "/tienda/catalogo/"].includes(window.location.pathname)) return <Store />;
 
   if (!session) {
     return <Login />;
@@ -167,4 +167,5 @@ const styles = {
     color: "white",
   },
 };
+
 
