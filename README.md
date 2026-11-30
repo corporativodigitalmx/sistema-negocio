@@ -16,7 +16,7 @@ Vercel marca sus previews con `VERCEL_ENV=preview`; si falta la configuración a
 
 ## Migración del portal
 
-`supabase/migrations/20261130150000_client_distributor_portal.sql` amplía el esquema actual. Depende de las tablas, columnas y funciones de tienda, monedero, asignaciones y reportes ya desplegadas en Supabase. El historial que aparece en este repositorio no contiene todas las migraciones aplicadas al proyecto remoto; antes de usar una base limpia, hay que reconciliar y versionar ese baseline. Aplica y valida esta migración primero en una base de preview aislada.
+`supabase/migrations/20261130155459_client_distributor_portal.sql` amplía el esquema actual. Depende de las tablas, columnas y funciones de tienda, monedero, asignaciones y reportes ya desplegadas en Supabase. El historial que aparece en este repositorio no contiene todas las migraciones aplicadas al proyecto remoto; antes de usar una base limpia, hay que reconciliar y versionar ese baseline. Aplica y valida esta migración primero en una base de preview aislada.
 
 ## Desarrollo
 
