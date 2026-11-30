@@ -21,6 +21,7 @@ import Reports from "./pages/Reports.jsx";
 import Support from "./pages/Support.jsx";
 import Settings from "./pages/Settings.jsx";
 import Store from "./pages/Store.jsx";
+import Portal from "./pages/Portal.jsx";
 
 function AccessGuard({allowed,fallback,children}) { return allowed ? children : <Navigate to={fallback} replace />; }
 
@@ -77,6 +78,10 @@ function App() {
   }
 
   // 🔐 Si no hay sesión → LOGIN
+  if (window.location.pathname === "/portal" || window.location.pathname === "/portal/" || window.location.pathname === "/portal/admin") {
+    return <Portal />;
+  }
+
   if (passwordRecovery) {
     return <Login initialMode="recovery" onRecoveryComplete={() => setPasswordRecovery(false)} />;
   }
@@ -162,3 +167,4 @@ const styles = {
     color: "white",
   },
 };
+

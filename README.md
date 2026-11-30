@@ -1,20 +1,27 @@
-<<<<<<< HEAD
-# React + Vite
+# Sistema de Negocio
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Aplicación React y Vite para la operación comercial y el inventario de Corporativo Digital.
 
-Currently, two official plugins are available:
+## Portal de clientes y distribuidores
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+El portal vive en `/portal`. Los clientes pueden consultar el catálogo, pedir recargas prepago, comprar uno o varios productos en una operación, consultar su historial, accesos, garantías y renovaciones. La administración conserva la aprobación de depósitos, niveles de precio, inventario publicado y seguimiento.
 
-## React Compiler
+El portal usa el inventario y las funciones de compra ya existentes. La entrega automática se limita a productos publicados con credenciales válidas. Los registros nuevos entran como clientes; administración asigna el nivel de distribuidor. El crédito permanece desactivado salvo autorización administrativa del acuerdo verificado de Genderson.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Variables del cliente web
 
-## Expanding the ESLint configuration
+Configura la URL y la clave publicable de un proyecto Supabase aislado para desarrollo o preview usando `.env.example` como guía. No pongas claves `service_role` ni credenciales de base de datos en variables `VITE_`.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
-=======
-# sistema-negocio
->>>>>>> f00cb06ef8c45cbeea58d81ce482bb8056f8c44b
+Vercel marca sus previews con `VERCEL_ENV=preview`; el cliente de Supabase rechaza el build/runtime si falta la configuración aislada o si apunta al proyecto de producción. El teléfono de soporte configurable por `VITE_SUPPORT_WHATSAPP` usa el número autorizado `527442630170` como valor inicial.
+
+## Migración del portal
+
+`supabase/migrations/20261130150000_client_distributor_portal.sql` amplía el esquema actual. Depende de las tablas, columnas y funciones de tienda, monedero, asignaciones y reportes ya desplegadas en Supabase. El historial que aparece en este repositorio no contiene todas las migraciones aplicadas al proyecto remoto; antes de usar una base limpia, hay que reconciliar y versionar ese baseline. Aplica y valida esta migración primero en una base de preview aislada.
+
+## Desarrollo
+
+```sh
+npm ci
+npm run lint
+npm run build
+```
