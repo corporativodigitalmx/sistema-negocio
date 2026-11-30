@@ -89,7 +89,7 @@ export default function Login({ initialMode = "register", onRecoveryComplete }) 
           <span className="auth-brand-mark">CD</span>
           <span>Corporativo Digital</span>
         </a>
-        <a className="auth-top-link auth-store-link" href="/tienda"><ShoppingBag size={15} /> Tienda en línea</a>
+        <a className="auth-top-link auth-store-link" href="/tienda"><ShoppingBag size={15} /> Portal de clientes</a>
       </header>
       <section className="auth-layout" aria-label="Acceso a Sistema Negocio">
         <div className="auth-intro">
@@ -189,3 +189,5 @@ export default function Login({ initialMode = "register", onRecoveryComplete }) 
 function FlyerCard({ icon, title, text }) {
   return <article className="auth-flyer-card"><span>{icon}</span><h3>{title}</h3><p>{text}</p></article>;
 }
+
+
