@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, ArrowDownLeft, ArrowRight, BadgeCheck, Bell, Boxes, Check, ChevronRight,
   CircleAlert, Clock3, Copy, CreditCard, Headphones, History, LayoutDashboard,
-  LifeBuoy, LogOut, Menu, Package, Plus, RefreshCw, Search, Send, ShieldCheck,
+  LifeBuoy, LogOut, Menu, Package, RefreshCw, Search, Send, ShieldCheck,
   ShoppingBag, ShoppingCart, UserRound, WalletCards, X
 } from "lucide-react";
 import { supabase, supabasePreviewConfigMissing } from "../lib/supabaseClient";
 import "./Portal.css";
+import CatalogShowcase, { CatalogNavigation } from "./CatalogShowcase";
 
 const money = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
 const cash = (value) => money.format(Number(value || 0));
@@ -200,9 +201,9 @@ export default function Portal() {
     setCart((current) => {
       const match = current.find((line) => line.key === key);
       if (match) return current.map((line) => line.key === key ? { ...line, quantity: Math.min(line.quantity + 1, stock) } : line);
-      return current.concat([{ key, service: item.service, title: item.store_title, delivery_type: delivery, price, stock, quantity: 1 }]);
+      return current.concat([{ key, service: item.service, title: item.store_title || item.service, delivery_type: delivery, price, stock, quantity: 1 }]);
     });
-    success((item.store_title || item.service) + " se añadió a tu lote.");
+    success((item.store_title || item.service) + " se añadió al carrito.");
   }
   function changeQuantity(key, quantity) {
     setCart((current) => current.map((line) => line.key === key ? { ...line, quantity: Math.max(1, Math.min(Number(quantity) || 1, line.stock)) } : line));
@@ -381,15 +382,16 @@ export default function Portal() {
     reportDraft, setReportDraft, renewalDraft, setRenewalDraft,
     addToCart, changeQuantity, remove: removeFromCart, checkout, loadReceipt, copy, sendTopUp, saveProfile, submitReport, submitRenewal,
   };
-  return <main className="portal-app">
-    <aside className="portal-sidebar">
+  const viewingCatalog = !isAdmin && section === "catalog";
+  return <main className={viewingCatalog ? "portal-app catalog-open" : "portal-app"}>
+    {viewingCatalog ? <CatalogNavigation navigate={navigate} notifications={notifications.count} cartCount={cart.reduce((sum, line) => sum + line.quantity, 0)} supportUrl={supportUrl} /> : <aside className="portal-sidebar">
       <a className="portal-brand-link" href="/tienda" onClick={(event) => { event.preventDefault(); navigate("home"); }}><Brand /></a>
       <div className="portal-account-chip"><span className="portal-avatar">{(profile?.full_name || session.user.email || "C").slice(0, 1).toUpperCase()}</span><div><strong>{profile?.full_name || (isAdmin ? "Administración" : session.user.email)}</strong><small>{isAdmin ? "Superadministrador" : profile?.tier === "reseller" ? "Distribuidor" : "Cliente"}</small></div></div>
       <nav className="portal-nav" aria-label="Navegación del portal">{menu.map(([id, label, Icon]) => <button key={id} className={section === id ? "active" : ""} onClick={() => navigate(id)}><Icon size={17} /><span>{label}</span>{id === "notifications" && notifications.count > 0 && <em>{notifications.count}</em>}</button>)}</nav>
       <div className="portal-sidebar-footer">{supportUrl ? <a className="portal-support-link" href={supportUrl} target="_blank" rel="noreferrer"><Headphones size={16} />Soporte por WhatsApp</a> : <span className="portal-support-link muted"><Headphones size={16} />Soporte por WhatsApp</span>}<button className="portal-logout" onClick={signOut}><LogOut size={16} />Cerrar sesión</button></div>
-    </aside>
+    </aside>}
     <div className="portal-main">
-      <header className="portal-topbar"><div><span className="portal-topbar-kicker">CORPORATIVO DIGITAL</span><strong>Portal de clientes y distribuidores</strong></div><div className="portal-topbar-actions"><button className="portal-icon-button" title="Actualizar" aria-label="Actualizar" onClick={refresh}><RefreshCw size={17} /></button><button className="portal-mobile-menu" aria-label="Mostrar navegación" onClick={() => document.querySelector(".portal-sidebar")?.classList.toggle("mobile-open")}><Menu size={20} /></button><span className="portal-user-email">{session.user.email}</span></div></header>
+      {!viewingCatalog && <header className="portal-topbar"><div><span className="portal-topbar-kicker">CORPORATIVO DIGITAL</span><strong>Portal de clientes y distribuidores</strong></div><div className="portal-topbar-actions"><button className="portal-icon-button" title="Actualizar" aria-label="Actualizar" onClick={refresh}><RefreshCw size={17} /></button><button className="portal-mobile-menu" aria-label="Mostrar navegación" onClick={() => document.querySelector(".portal-sidebar")?.classList.toggle("mobile-open")}><Menu size={20} /></button><span className="portal-user-email">{session.user.email}</span></div></header>}
       <div className="portal-content">
         {error && <p className="portal-banner error" role="alert"><CircleAlert size={17} />{error}<button onClick={() => setError("")} aria-label="Cerrar aviso"><X size={15} /></button></p>}
         {notice && <p className="portal-banner success" role="status"><Check size={17} />{notice}<button onClick={() => setNotice("")} aria-label="Cerrar aviso"><X size={15} /></button></p>}
@@ -487,26 +489,11 @@ function HomePage(p) {
 }
 
 function CatalogPage(p) {
-  return <div><PageHeader eyebrow="COMPRA SEGURA" title="Catálogo" description="Tus precios y la disponibilidad se validan de nuevo al confirmar la compra." action={p.cart.length > 0 && <button className="portal-primary-button compact" onClick={() => document.getElementById("portal-cart")?.scrollIntoView({ behavior: "smooth" })}><ShoppingCart size={16} />Lote ({p.cart.reduce((sum, line) => sum + line.quantity, 0)})</button>} />
-    {p.catalog.length ? <div className="portal-product-grid">{p.catalog.map((item) => {
-      const profiles = Number(item.available_profiles || 0), accounts = Number(item.available_full_accounts || (item.full_account_available ? 1 : 0));
-      return <article className="portal-product-card" key={item.service}>
-        <div className="portal-product-card-head"><span className="portal-product-logo">{item.service.slice(0, 1).toUpperCase()}</span><span className={profiles || accounts ? "portal-stock available" : "portal-stock empty"}><i />{profiles || accounts ? "Disponible" : "Agotado"}</span></div>
-        <small className="portal-product-service">{item.service}</small><h2>{item.store_title || item.service}</h2><p>{item.store_description || "Servicio digital disponible para entrega."}</p>
-        <div className="portal-product-stock">{profiles > 0 && <span>{profiles} perfiles disponibles</span>}{accounts > 0 && <span>{accounts} cuentas completas</span>}</div>
-        {["profile", "full_account"].map((delivery) => {
-          const count = delivery === "profile" ? profiles : accounts;
-          const price = delivery === "profile" ? item.profile_price : item.account_price;
-          const label = delivery === "profile" ? "Perfil" : "Cuenta completa";
-          const hasPrice = price != null && Number.isFinite(Number(price)) && Number(price) > 0;
-          return <div className="portal-product-options" key={delivery}><div><span>{label}</span><strong>{hasPrice ? cash(price) : "Precio por confirmar"}</strong><small>{count} disponibles</small></div><button disabled={count < 1 || !hasPrice || p.busy === "purchase"} onClick={() => p.addToCart(item, delivery)} aria-label={"Añadir " + label + " de " + item.store_title}><Plus size={17} /></button><button className="portal-buy-now" disabled={count < 1 || !hasPrice || p.busy === "purchase"} onClick={() => p.checkout([{ service: item.service, title: item.store_title, delivery_type: delivery, quantity: 1, price: Number(price) }])}>Comprar ahora</button></div>;
-        })}
-      </article>;
-    })}</div> : <Empty text="No hay productos publicados con existencias en este momento." />}
-    <section className="portal-panel portal-cart" id="portal-cart"><header><div><span className="portal-eyebrow">PEDIDO</span><h2>Tu lote de compra</h2></div><span className="portal-muted">{p.cart.reduce((sum, line) => sum + line.quantity, 0)} productos</span></header>
+  return <div><CatalogShowcase items={p.catalog} cart={p.cart} addToCart={p.addToCart} busy={p.busy === "purchase"} supportUrl={p.supportUrl} />
+    <section className="portal-panel portal-cart" id="portal-cart"><header><div><span className="portal-eyebrow">PEDIDO</span><h2>Tu carrito</h2></div><span className="portal-muted">{p.cart.reduce((sum, line) => sum + line.quantity, 0)} productos</span></header>
       {p.cart.length ? <div className="portal-cart-body"><div className="portal-cart-lines">{p.cart.map((line) => <div className="portal-cart-line" key={line.key}><div><strong>{line.title}</strong><small>{line.delivery_type === "profile" ? "Perfil" : "Cuenta completa"} · {cash(line.price)} c/u</small></div><div className="portal-quantity"><button aria-label="Restar" onClick={() => line.quantity > 1 ? p.changeQuantity(line.key, line.quantity - 1) : p.remove(line.key)}>−</button><span>{line.quantity}</span><button aria-label="Sumar" disabled={line.quantity >= line.stock} onClick={() => p.changeQuantity(line.key, line.quantity + 1)}>+</button></div><strong>{cash(line.price * line.quantity)}</strong><button className="portal-remove-button" aria-label="Quitar del lote" onClick={() => p.remove(line.key)}><X size={16} /></button></div>)}</div>
         <div className="portal-cart-checkout"><div><span>Total estimado</span><strong>{cash(p.cartTotal)}</strong><small>Se vuelve a comprobar al comprar.</small></div><label className="portal-payment-select">Forma de pago<select value={p.paymentMethod} onChange={(e) => p.setPaymentMethod(e.target.value)}><option value="balance">Saldo prepago · {cash(p.wallet?.balance)}</option>{p.wallet?.credit_enabled && Number(p.wallet.credit_available) > 0 && <option value="credit">Acuerdo especial · disponible {cash(p.wallet.credit_available)}</option>}</select></label><button className="portal-primary-button" disabled={p.busy === "purchase" || (p.paymentMethod === "balance" && Number(p.wallet?.balance || 0) < p.cartTotal)} onClick={() => p.checkout()}>{p.busy === "purchase" ? "Procesando lote…" : "Confirmar compra"}<ArrowRight size={16} /></button></div>
-      </div> : <Empty text="Añade uno o varios productos para preparar un pedido por lote." />}
+      </div> : <Empty text="Agrega una plataforma para preparar tu pedido." />}
     </section>
   </div>;
 }
