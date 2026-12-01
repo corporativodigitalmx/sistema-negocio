@@ -56,7 +56,7 @@ export default function Store() {
     const view = activeSession && !admin ? "reseller_store_catalog" : "public_store_catalog";
     const { data, error: queryError } = await supabase.from(view).select("*").order("service");
     if (queryError) { setError("No pudimos cargar el catálogo. Estamos preparando la tienda; vuelve a intentarlo en unos minutos."); setItems([]); }
-    else { setItems(data || []); setError(""); }
+    else { setItems((data || []).filter((item) => (item.store_title?.trim() || item.service).toLowerCase() !== "otro")); setError(""); }
     if (admin) {
       const { data: editableRows, error: editableError } = await supabase.from("inventario_cuentas")
         .select("id,service,store_title,store_public_profile_price,store_reseller_profile_price,store_public_account_price,store_reseller_account_price")

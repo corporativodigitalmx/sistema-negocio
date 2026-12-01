@@ -16,7 +16,7 @@ const requestId = () => globalThis.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx
   const random = Math.floor(Math.random() * 16);
   return (c === "x" ? random : (random & 3) | 8).toString(16);
 });
-const supportNumber = String(import.meta.env.VITE_SUPPORT_WHATSAPP || "527442630170").replace(/\D/g, "");
+const supportNumber = String(import.meta.env.VITE_SUPPORT_WHATSAPP || "").replace(/\D/g, "") || "527442630170";
 const supportUrl = supportNumber ? "https://wa.me/" + supportNumber + "?text=" + encodeURIComponent("Hola, necesito ayuda con mi portal de clientes.") : "";
 
 const nav = [
@@ -105,14 +105,25 @@ export default function Portal() {
             supabase.from("reseller_store_catalog").select("*").order("service"),
             rpc("get_store_purchases", { p_notifications: false, p_offset: 0 }),
             rpc("get_store_reports"), rpc("get_store_renewals"),
+            supabase.from("store_manual_offers").select("service,term,price").order("service"),
           ]);
           if (results[0].error) throw results[0].error;
           if (results[2].error) throw results[2].error;
+          if (results[6].error) throw results[6].error;
           if (!results[0].data) throw new Error("No encontramos un perfil de tienda asociado a esta cuenta. Contacta a soporte.");
           if (!active) return;
           setProfile(results[0].data);
           setProfileDraft({ full_name: results[0].data.full_name || "", whatsapp: results[0].data.whatsapp || "" });
-          setWallet(results[1] || null); setCatalog(results[2].data || []);
+          setWallet(results[1] || null);
+          const offers = (results[6].data || []).map((row) => ({
+            ...row, manual: true, store_title: row.service, account_price: row.price
+          }));
+          const manualNames = new Set(offers.map((row) => row.service.toLowerCase()));
+          const inventory = (results[2].data || []).filter((row) => {
+            const title = (row.store_title?.trim() || row.service).toLowerCase();
+            return title !== "otro" && !manualNames.has(title);
+          });
+          setCatalog([...inventory, ...offers]);
           setPurchases(Array.isArray(results[3]) ? results[3] : []);
           setStoreInfo(results[4] || { accounts: [], reports: [] });
           setRenewals(Array.isArray(results[5]) ? results[5] : []);
@@ -190,6 +201,7 @@ export default function Portal() {
 
   function priceFor(item, delivery) { return delivery === "profile" ? item.profile_price : item.account_price; }
   function stockFor(item, delivery) {
+    if (delivery === "whatsapp") return 10; // Máximo por línea del pedido, independiente de existencias.
     return delivery === "profile" ? Number(item.available_profiles || 0) : Number(item.available_full_accounts || (item.full_account_available ? 1 : 0));
   }
   function addToCart(item, delivery) {
@@ -491,7 +503,7 @@ function HomePage(p) {
 function CatalogPage(p) {
   return <div><CatalogShowcase items={p.catalog} cart={p.cart} addToCart={p.addToCart} busy={p.busy === "purchase"} supportUrl={p.supportUrl} />
     <section className="portal-panel portal-cart" id="portal-cart"><header><div><span className="portal-eyebrow">PEDIDO</span><h2>Tu carrito</h2></div><span className="portal-muted">{p.cart.reduce((sum, line) => sum + line.quantity, 0)} productos</span></header>
-      {p.cart.length ? <div className="portal-cart-body"><div className="portal-cart-lines">{p.cart.map((line) => <div className="portal-cart-line" key={line.key}><div><strong>{line.title}</strong><small>{line.delivery_type === "profile" ? "Perfil" : "Cuenta completa"} · {cash(line.price)} c/u</small></div><div className="portal-quantity"><button aria-label="Restar" onClick={() => line.quantity > 1 ? p.changeQuantity(line.key, line.quantity - 1) : p.remove(line.key)}>−</button><span>{line.quantity}</span><button aria-label="Sumar" disabled={line.quantity >= line.stock} onClick={() => p.changeQuantity(line.key, line.quantity + 1)}>+</button></div><strong>{cash(line.price * line.quantity)}</strong><button className="portal-remove-button" aria-label="Quitar del lote" onClick={() => p.remove(line.key)}><X size={16} /></button></div>)}</div>
+      {p.cart.length ? <div className="portal-cart-body"><div className="portal-cart-lines">{p.cart.map((line) => <div className="portal-cart-line" key={line.key}><div><strong>{line.title}</strong><small>{line.delivery_type === "whatsapp" ? "Entrega por WhatsApp" : line.delivery_type === "profile" ? "Perfil" : "Cuenta completa"} · {cash(line.price)} c/u</small></div><div className="portal-quantity"><button aria-label="Restar" onClick={() => line.quantity > 1 ? p.changeQuantity(line.key, line.quantity - 1) : p.remove(line.key)}>−</button><span>{line.quantity}</span><button aria-label="Sumar" disabled={line.quantity >= line.stock} onClick={() => p.changeQuantity(line.key, line.quantity + 1)}>+</button></div><strong>{cash(line.price * line.quantity)}</strong><button className="portal-remove-button" aria-label="Quitar del lote" onClick={() => p.remove(line.key)}><X size={16} /></button></div>)}</div>
         <div className="portal-cart-checkout"><div><span>Total estimado</span><strong>{cash(p.cartTotal)}</strong><small>Se vuelve a comprobar al comprar.</small></div><label className="portal-payment-select">Forma de pago<select value={p.paymentMethod} onChange={(e) => p.setPaymentMethod(e.target.value)}><option value="balance">Saldo prepago · {cash(p.wallet?.balance)}</option>{p.wallet?.credit_enabled && Number(p.wallet.credit_available) > 0 && <option value="credit">Acuerdo especial · disponible {cash(p.wallet.credit_available)}</option>}</select></label><button className="portal-primary-button" disabled={p.busy === "purchase" || (p.paymentMethod === "balance" && Number(p.wallet?.balance || 0) < p.cartTotal)} onClick={() => p.checkout()}>{p.busy === "purchase" ? "Procesando lote…" : "Confirmar compra"}<ArrowRight size={16} /></button></div>
       </div> : <Empty text="Agrega una plataforma para preparar tu pedido." />}
     </section>
@@ -514,6 +526,15 @@ function WalletPage(p) {
 function ProductsPage(p) {
   return <div><PageHeader eyebrow="TUS ACCESOS" title="Mis productos" description="Consulta el historial y muestra tus datos mientras el producto siga vigente." action={<button className="portal-secondary-button" onClick={() => p.navigate("catalog")}><ShoppingBag size={16} />Comprar productos</button>} />
     {p.purchases.length ? <div className="portal-purchase-grid">{p.purchases.map((item) => {
+      if (item.manual_delivery) {
+        const message = `Hola, compré ${item.service} en Gestión Multimedia. Mi folio es ${item.sale_id}. Quiero solicitar la entrega.`;
+        return <article className="portal-purchase-card" key={item.sale_id}>
+          <div className="portal-purchase-card-top"><Package size={22} /><span className="portal-status">{item.state === "cancelled" ? "Cancelado" : "Entrega por WhatsApp"}</span></div>
+          <h2>{item.service}</h2>
+          <div className="portal-purchase-meta"><span>{date(item.created_at)}</span><strong>{cash(item.amount)}</strong></div>
+          {item.state !== "cancelled" && <a className="portal-secondary-button" href={`https://wa.me/${supportNumber}?text=${encodeURIComponent(message)}`} target="_blank" rel="noreferrer"><Headphones size={16} />Pedir por WhatsApp</a>}
+        </article>;
+      }
       const receipt = p.receiptBySale[item.sale_id], hasAccess = receipt?.access_username && receipt?.access_password;
       const copyText = [
         `${String(item.service || "Plataforma").trim().toUpperCase()} - ${item.delivery_type === "full_account" ? "CUENTA COMPLETA" : receipt?.profile_name || item.profile_name || "PERFIL"}`,
