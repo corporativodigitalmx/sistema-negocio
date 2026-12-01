@@ -105,7 +105,7 @@ export default function Portal() {
             supabase.from("reseller_store_catalog").select("*").order("service"),
             rpc("get_store_purchases", { p_notifications: false, p_offset: 0 }),
             rpc("get_store_reports"), rpc("get_store_renewals"),
-            supabase.from("store_manual_offers").select("service,term,price").order("service"),
+            supabase.from("store_manual_offers").select("service,term,price,included_credit_mxn").order("service"),
           ]);
           if (results[0].error) throw results[0].error;
           if (results[2].error) throw results[2].error;

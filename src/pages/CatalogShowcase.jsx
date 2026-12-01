@@ -83,6 +83,7 @@ function PlatformCard({ entry, cart, addToCart, busy }) {
     </header>
     <div className="catalog-card-body">
       {(!item.manual || item.term) && <p className="catalog-duration"><CalendarDays size={15} /> Vigencia <b className={art === "spotify" ? "extended" : ""}>{item.manual ? item.term : art === "spotify" ? "3 meses" : "1 mes"}</b></p>}
+      {item.included_credit_mxn > 0 && <p className="catalog-duration">Incluye <b>{currency.format(item.included_credit_mxn)} de saldo</b> en la línea</p>}
       {item.manual && <p className="catalog-duration"><Headphones size={15} />Entrega por WhatsApp tras la compra</p>}
       <div className="catalog-plans">{options.map((option) => {
         const { delivery, label, price, stock } = option;
