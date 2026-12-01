@@ -31,6 +31,10 @@ function presentation(item) {
   const brand = brands[rank];
   const category = brand?.[2] || otherCategories.find(([pattern]) => pattern.test(text))?.[1];
   const art = brand?.[1];
+  if (item.manual) {
+    return { item, art, category, rank: rank < 0 ? brands.length : rank,
+      options: [{ delivery: "whatsapp", price: item.price, stock: 10 }] };
+  }
   const profile = { delivery: "profile", label: "Perfil", price: item.profile_price, stock: Number(item.available_profiles || 0) };
   const account = { delivery: "full_account", label: "Cuenta completa", price: item.account_price, stock: Number(item.available_full_accounts ?? (item.full_account_available ? 1 : 0)) };
   const single = ["spotify", "youtube", "canva", "microsoft"].includes(art) || category === "Telefonía (eSIM)";
@@ -69,16 +73,18 @@ function PlatformCard({ entry, cart, addToCart, busy }) {
   const title = item.store_title || item.service;
   const multi = options.length > 1;
   const purchasable = options.some((o) => positive(o.price) && o.stock > 0);
-  const status = purchasable ? "Disponible" : options.some((o) => o.stock > 0) ? "Sin precio" : "Agotado";
-  const StatusIcon = purchasable ? CheckCircle2 : CircleMinus;
+  const status = item.manual ? "Siempre disponible" : purchasable ? "Disponible" : options.some((o) => o.stock > 0) ? "Sin precio" : "Agotado";
+  const StatusIcon = (purchasable || item.manual) ? CheckCircle2 : CircleMinus;
   const CategoryIcon = categories.find(([label]) => label === entry.category)?.[1] || Package;
   return <article className={"catalog-card" + (multi ? " multi" : "")}>
     <header className={"catalog-art " + (art || "other")} style={art ? { backgroundImage: `url(/catalog/${art}.jpg)` } : undefined}>
       <h2>{title}</h2>{!art && <CategoryIcon className="catalog-fallback-icon" aria-hidden="true" />}
-      <span className={"catalog-status" + (purchasable ? " available" : "")}><StatusIcon size={13} />{status}</span>
+      <span className={"catalog-status" + (purchasable || item.manual ? " available" : "")}><StatusIcon size={13} />{status}</span>
     </header>
     <div className="catalog-card-body">
-      <p className="catalog-duration"><CalendarDays size={15} /> Vigencia <b className={art === "spotify" ? "extended" : ""}>{art === "spotify" ? "3 meses" : "1 mes"}</b></p>
+      {(!item.manual || item.term) && <p className="catalog-duration"><CalendarDays size={15} /> Vigencia <b className={art === "spotify" ? "extended" : ""}>{item.manual ? item.term : art === "spotify" ? "3 meses" : "1 mes"}</b></p>}
+      {item.included_credit_mxn > 0 && <p className="catalog-duration">Incluye <b>{currency.format(item.included_credit_mxn)} de saldo</b> en la línea</p>}
+      {item.manual && <p className="catalog-duration"><Headphones size={15} />Entrega por WhatsApp tras la compra</p>}
       <div className="catalog-plans">{options.map((option) => {
         const { delivery, label, price, stock } = option;
         const quantity = cart.find((line) => line.key === item.service + ":" + delivery)?.quantity || 0;
