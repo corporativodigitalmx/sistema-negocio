@@ -18,23 +18,24 @@ export async function accessStore(mode, form) {
   if (mode === "register") {
     const name = form.name.trim();
     const whatsapp = form.whatsapp.trim();
-    if (name.length < 2 || whatsapp.length < 8) throw new Error("Completa tu nombre y WhatsApp.");
-    const { data, error } = await supabase.auth.signUp({
-      ...credentials,
-      options: {
-        data: { buyer_type: "store_customer", store_tier: "consumer", full_name: name, whatsapp },
-        emailRedirectTo: window.location.origin + "/tienda",
-      },
+    if (!/^\+?[\d ().-]+$/.test(whatsapp) || !/^\d{10,15}$/.test(whatsapp.replace(/\D/g, ""))) {
+      throw new Error("Registra tu número de WhatsApp con 10 a 15 dígitos.");
+    }
+    if (name.length < 2) throw new Error("Completa tu nombre.");
+    const { error } = await supabase.functions.invoke("register-store-customer", {
+      body: { ...credentials, name, whatsapp },
     });
-    if (error) throw error;
-    if (data.session) return { session: data.session };
+    if (error) {
+      const response = error.context;
+      const detail = typeof response?.json === "function" ? await response.json().catch(() => null) : null;
+      throw new Error(detail?.message || "No se pudo crear la cuenta. Inténtalo de nuevo.");
+    }
   }
 
   const { data, error } = await supabase.auth.signInWithPassword(credentials);
   if (!error && data.session) return { session: data.session };
   if (error?.code === "email_not_confirmed") return { pendingEmail: email };
   if (mode === "register" && error?.code === "invalid_credentials") {
-    // A repeated registration may return an indistinguishable signup response.
     throw new Error("No se pudo iniciar sesión con esos datos. Si ya te registraste, usa tu contraseña habitual o solicita recuperarla desde el portal.");
   }
   throw error || new Error("No se pudo iniciar sesión.");
