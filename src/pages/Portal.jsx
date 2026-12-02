@@ -6,6 +6,8 @@ import {
   ShoppingBag, ShoppingCart, UserRound, WalletCards, X
 } from "lucide-react";
 import { supabase, supabasePreviewConfigMissing } from "../lib/supabaseClient";
+import PendingStoreEmail from "./PendingStoreEmail";
+import { accessStore, readPendingEmail, rememberPendingEmail, storeAuthError } from "../lib/storefrontAuth";
 import "./Portal.css";
 import CatalogShowcase, { CatalogNavigation } from "./CatalogShowcase";
 
@@ -39,6 +41,7 @@ async function rpc(name, args = {}) {
 export default function Portal() {
   const [session, setSession] = useState(null), [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const [pendingEmail, setPendingEmail] = useState(readPendingEmail);
   const [authMode, setAuthMode] = useState(() => window.location.hash.includes("type=recovery") ? "recovery" : "login");
   const [authForm, setAuthForm] = useState({ name: "", whatsapp: "", email: "", password: "" });
   const [authMessage, setAuthMessage] = useState(""), [authError, setAuthError] = useState("");
@@ -61,6 +64,7 @@ export default function Portal() {
       .catch(() => { if (active) setError("No se pudo comprobar la sesión. Recarga la página e inténtalo de nuevo."); });
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
+      if (nextSession) { rememberPendingEmail(""); setPendingEmail(""); }
       if (event === "PASSWORD_RECOVERY") setAuthMode("recovery");
       if (event === "SIGNED_OUT") { setProfile(null); setWallet(null); setPurchases([]); setIsAdmin(false); }
     });
@@ -156,30 +160,19 @@ export default function Portal() {
 
   async function submitAuth(event) {
     event.preventDefault(); setAuthError(""); setAuthMessage(""); setBusy("auth");
-    const email = authForm.email.trim().toLowerCase();
     try {
-      if (authMode === "register") {
-        if (authForm.name.trim().length < 2 || authForm.whatsapp.trim().length < 8) throw new Error("Completa tu nombre y WhatsApp.");
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email, password: authForm.password,
-          options: {
-            data: { buyer_type: "store_customer", store_tier: "consumer", full_name: authForm.name.trim(), whatsapp: authForm.whatsapp.trim() },
-            emailRedirectTo: window.location.origin + "/tienda",
-          },
-        });
-        if (signUpError) throw signUpError;
-        if (data.session) { setSession(data.session); setAuthMode(""); }
-        else setAuthMessage("Te enviamos un correo para confirmar tu cuenta. Después podrás entrar y solicitar recargas.");
-      } else if (authMode === "recovery") {
+      if (authMode === "recovery") {
         const { error: updateError } = await supabase.auth.updateUser({ password: authForm.password });
         if (updateError) throw updateError;
         setAuthMode("login"); setAuthMessage("Tu contraseña quedó actualizada. Inicia sesión.");
       } else {
-        const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password: authForm.password });
-        if (signInError) throw signInError;
-        setSession(data.session); setAuthMode("");
+        const result = await accessStore(authMode, authForm);
+        setAuthForm(current => ({ ...current, password: "" }));
+        rememberPendingEmail(result.pendingEmail || "");
+        setPendingEmail(result.pendingEmail || "");
+        if (result.session) { setSession(result.session); setAuthMode(""); }
       }
-    } catch (authFailure) { setAuthError(authFailure.message || "No se pudo completar el acceso."); }
+    } catch (authFailure) { setAuthError(storeAuthError(authFailure)); }
     finally { setBusy(""); }
   }
 
@@ -382,6 +375,13 @@ export default function Portal() {
     });
   }
 
+  if (!session && pendingEmail && authMode !== "recovery" && !supabasePreviewConfigMissing) {
+    return <main className="portal-login-page"><PendingStoreEmail email={pendingEmail} supportUrl={supportUrl}
+      onCatalog={() => window.location.assign("/tienda/catalogo")} onLogin={() => {
+        setAuthForm(current => ({ ...current, email: pendingEmail, password: "" }));
+        rememberPendingEmail(""); setPendingEmail(""); setAuthMode("login"); setAuthMessage(""); setAuthError("");
+      }} /></main>;
+  }
   if (!session) return <AuthScreen mode={authMode} form={authForm} setForm={setAuthForm} message={authMessage} error={authError} busy={busy === "auth"} configurationMissing={supabasePreviewConfigMissing} onSubmit={submitAuth} onReset={resetPassword} onMode={(mode) => { setAuthMode(mode); setAuthMessage(""); setAuthError(""); }} />;
   if (loading) return <div className="portal-loading"><div className="portal-spinner" /><p>Preparando tu portal…</p></div>;
   if (error && !profile && !isAdmin) return <main className="portal-login-page"><section className="portal-auth-card"><Brand /><CircleAlert /><h1>No pudimos abrir el portal</h1><p className="portal-feedback error">{error}</p><button className="portal-primary-button" onClick={signOut}>Cerrar sesión</button></section></main>;
@@ -465,6 +465,7 @@ function AuthScreen({ mode, form, setForm, message, error, busy, configurationMi
       </form>
       {mode === "login" && <button className="portal-text-button" disabled={configurationMissing} onClick={onReset}>¿Olvidaste tu contraseña?</button>}
       {mode !== "recovery" && <button className="portal-auth-switch" disabled={configurationMissing} onClick={() => onMode(mode === "register" ? "login" : "register")}>{mode === "register" ? "¿Ya tienes cuenta? Inicia sesión" : "¿Aún no tienes cuenta? Regístrate"}</button>}
+      <a className="portal-auth-switch" href="/tienda/catalogo">Explorar catálogo sin iniciar sesión</a>
       {supportUrl && <a className="portal-auth-support" href={supportUrl} target="_blank" rel="noreferrer"><Headphones size={15} />¿Necesitas ayuda? Escríbenos</a>}
     </section>
   </div></main>;
