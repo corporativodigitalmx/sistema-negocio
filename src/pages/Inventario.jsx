@@ -45,6 +45,11 @@ function statusFor(value) {
   if (days <= 7) return { key: "soon", label: days === 0 ? "Vence hoy" : `Vence en ${days} d` };
   return { key: "active", label: "Vigente" };
 }
+const businessDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit" });
+function renewable(row, currentDay) {
+  if (row.operationalStatus !== "available" || !row.expirationDate || !row.updatedAt) return false;
+  return row.expirationDate <= expiration(currentDay, 5, "days");
+}
 function inventoryStatus(row, expirationDate) {
   return row.operationalStatus === "replaced"
     ? { key: "suspended", label: "Cuenta suspendida" }
@@ -72,7 +77,7 @@ function accountKey(service, email) {
   return `${String(service || "").trim().toLocaleLowerCase("es-MX")}\u0000${String(email || "").trim().toLocaleLowerCase("es-MX")}`;
 }
 function fromDatabase(row) {
-  return { id: row.id, ownerId: row.user_id, createdAt: row.created_at || row.createdAt || null, service: row.service, accountLabel: row.account_label, provider: row.provider,
+  return { id: row.id, ownerId: row.user_id, updatedAt: row.updated_at, createdAt: row.created_at || row.createdAt || null, service: row.service, accountLabel: row.account_label, provider: row.provider,
     purchaseDate: row.purchase_date, duration: row.duration, unit: row.unit,
     profileCapacity: row.profile_capacity ?? 5, customers: Array.isArray(row.customers) ? row.customers : [], cost: row.cost ?? "", notes: row.notes || "",
     storePublished: row.store_published ?? false, storeTitle: row.store_title || row.service, storeDescription: row.store_description || "",
@@ -190,6 +195,13 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
   const [assignmentLoading, setAssignmentLoading] = useState(false);
   const [assignmentSaving, setAssignmentSaving] = useState(false);
   const [assignmentNotice, setAssignmentNotice] = useState("");
+  const currentDay = businessDate.format(new Date());
+  const [renewal, setRenewal] = useState(null);
+  const [renewing, setRenewing] = useState(false);
+  const [renewalError, setRenewalError] = useState("");
+  const renewalExpiry = renewal ? expiration(renewal.start, renewal.row.duration, renewal.row.unit) : "";
+  const validRenewal = renewal && renewal.start && renewal.start <= currentDay &&
+    renewalExpiry > currentDay && renewalExpiry > renewal.row.expirationDate;
   const [editingId, setEditingId] = useState(null);
   const credentialsRequest = useRef(0);
   const [form, setForm] = useState(blank);
@@ -417,6 +429,40 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
     setBatchDefaults({ service: "Netflix", provider: "", purchaseDate: today(), profileCapacity: "5" });
     setBatchOpen(true);
   }
+  function openRenewal(row) {
+    setRenewalError("");
+    setRenewal({ row, start: currentDay, cost: row.cost ?? "" });
+  }
+
+  async function renewAccount(event) {
+    event.preventDefault();
+    if (!canEdit || renewing || !validRenewal) return;
+    const { row, start, cost } = renewal;
+    setRenewing(true);
+    setRenewalError("");
+    try {
+      const { data, error } = await supabase.rpc("renew_inventory_account", {
+        p_inventory_account_id: row.id,
+        p_purchase_date: start,
+        p_duration: Number(row.duration),
+        p_unit: row.unit,
+        p_cost: cost === "" ? null : Number(cost),
+        p_expected_updated_at: row.updatedAt,
+      });
+      if (error) throw error;
+      const saved = fromDatabase(data);
+      setAccounts(current => current.map(item => item.id === saved.id ? saved : item));
+      persistLocal(userId, accounts.map(item => item.id === saved.id ? saved : item));
+      setAssignedClientNames(current => ({ ...current, [saved.id]: [] }));
+      setRenewal(null);
+      setNotice(`Cuenta renovada. Nuevo vencimiento: ${dateLabel(expiration(saved.purchaseDate, saved.duration, saved.unit))}.`);
+    } catch (error) {
+      setRenewalError(error.message || "No se pudo confirmar la renovación. Actualiza el inventario antes de reintentar.");
+    } finally {
+      setRenewing(false);
+    }
+  }
+
   async function openEdit(row) {
     const requestId = ++credentialsRequest.current;
     setEditingId(row.id); setForm({ ...formFrom(row), accessUsername: "", accessPassword: "" }); setNotice(""); setFormOpen(true);
@@ -630,7 +676,9 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
               <td>{row.duration} {UNITS[row.unit] || "meses"}</td>
               <td>{row.assignedClients?.length ? <div className="customer-list">{row.assignedClients.map((name, index) => <span key={`${name}-${index}`}>{name}</span>)}</div> : <span className="unassigned-label">Sin asignar</span>}</td>
               <td>{row.cost === "" || row.cost == null ? "—" : new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(row.cost))}</td>
-              <td><div className="row-actions">{canEdit && <>{row.operationalStatus === "available" && status.key !== "expired" && <button className={`assign-account-button${assignmentStatuses?.[row.id]?.occupied ? " occupied" : ""}`} type="button" onClick={() => !assignmentStatuses?.[row.id]?.occupied && openAssignment(row)} disabled={assignmentStatuses === null || Boolean(assignmentStatuses?.[row.id]?.occupied)} title={assignmentStatuses?.[row.id]?.occupied ? "Esta cuenta ya está ocupada" : "Asignar a un cliente"}>{assignmentStatuses === null ? "Cargando…" : assignmentStatuses?.[row.id]?.occupied ? "Ocupada" : "Asignar"}</button>}<button type="button" onClick={() => openEdit(row)}>Editar</button><button className="delete-row" type="button" aria-label={`Eliminar ${row.accountLabel}`} onClick={() => remove(row)}><Trash2 size={16} /></button></>}</div></td>
+              <td><div className="row-actions">{canEdit && <>{!connectionError && renewable(row, currentDay) &&
+                <button type="button" onClick={() => openRenewal(row)}>Renovar</button>}
+                {row.operationalStatus === "available" && status.key !== "expired" && <button className={`assign-account-button${assignmentStatuses?.[row.id]?.occupied ? " occupied" : ""}`} type="button" onClick={() => !assignmentStatuses?.[row.id]?.occupied && openAssignment(row)} disabled={assignmentStatuses === null || Boolean(assignmentStatuses?.[row.id]?.occupied)} title={assignmentStatuses?.[row.id]?.occupied ? "Esta cuenta ya está ocupada" : "Asignar a un cliente"}>{assignmentStatuses === null ? "Cargando…" : assignmentStatuses?.[row.id]?.occupied ? "Ocupada" : "Asignar"}</button>}<button type="button" onClick={() => openEdit(row)}>Editar</button><button className="delete-row" type="button" aria-label={`Eliminar ${row.accountLabel}`} onClick={() => remove(row)}><Trash2 size={16} /></button></>}</div></td>
             </tr>;
           })}</tbody>
         </table>
@@ -639,6 +687,29 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
       <footer className="inventory-footer"><span>{visible.length} de {accounts.length} cuentas</span><span>Vencimiento calculado desde fecha de compra + duración.</span></footer>
     </section>
 
+    {renewal && <div className="inventory-backdrop" role="presentation">
+      <section className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-renewal-title">
+        <header className="modal-heading"><div><h2 id="inventory-renewal-title">Renovar cuenta</h2>
+          <p>{renewal.row.service} · {renewal.row.accountLabel}</p></div>
+          <button type="button" className="modal-close" aria-label="Cerrar" disabled={renewing} onClick={() => setRenewal(null)}><X size={20} /></button>
+        </header>
+        <form className="inventory-form" onSubmit={renewAccount}>
+          <p className="assignment-account-summary span-two">Vencimiento anterior: {dateLabel(renewal.row.expirationDate)}. Duración del ciclo: {renewal.row.duration} {UNITS[renewal.row.unit]}.</p>
+          <label>Inicio del nuevo ciclo<input autoFocus type="date" required max={currentDay} value={renewal.start}
+            onChange={event => setRenewal({ ...renewal, start: event.target.value })} /></label>
+          <label>Costo de renovación (MXN)<input type="number" min="0" step="0.01" value={renewal.cost}
+            onChange={event => setRenewal({ ...renewal, cost: event.target.value })} /></label>
+          <p className="span-two">Nuevo vencimiento: <strong>{dateLabel(renewalExpiry)}</strong></p>
+          {!validRenewal && <p className="form-notice span-two">Elige una fecha de inicio que deje la cuenta vigente y extienda su vencimiento anterior.</p>}
+          <p className="span-two">Al confirmar, se cerrarán las asignaciones activas del ciclo anterior y la cuenta quedará libre para asignarla de nuevo.</p>
+          {renewalError && <p className="form-notice span-two" role="alert">{renewalError}</p>}
+          <footer className="form-actions">
+            <button type="button" className="inv-button secondary" disabled={renewing} onClick={() => setRenewal(null)}>Cancelar</button>
+            <button type="submit" className="inv-button primary" disabled={renewing || !validRenewal}>{renewing ? "Renovando…" : "Confirmar renovación"}</button>
+          </footer>
+        </form>
+      </section>
+    </div>}
     {assignmentOpen && assignmentAccount && <div className="inventory-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !assignmentSaving) setAssignmentOpen(false); }}>
       <section className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-assignment-title">
         <header className="modal-heading"><div><p className="inventory-eyebrow">ASIGNACIÓN DESDE INVENTARIO</p><h2 id="inventory-assignment-title">Entregar a un cliente</h2></div><button type="button" className="modal-close" aria-label="Cerrar" onClick={() => !assignmentSaving && setAssignmentOpen(false)}><X size={20} /></button></header>
