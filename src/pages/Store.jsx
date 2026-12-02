@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, BadgeCheck, Boxes, CheckCircle2, LockKeyhole, Mail, MessageCircle, ShoppingBag, UserRound, X } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
+import PendingStoreEmail from "./PendingStoreEmail";
+import { accessStore, readPendingEmail, rememberPendingEmail, storeAuthError } from "../lib/storefrontAuth";
 import "./Store.css";
 
 const money = (value) => new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(value || 0));
@@ -37,6 +39,7 @@ export default function Store() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [authMode, setAuthMode] = useState("");
+  const [pendingEmail, setPendingEmail] = useState(readPendingEmail);
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
   const [authError, setAuthError] = useState("");
@@ -86,6 +89,7 @@ export default function Store() {
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
+      if (nextSession) { rememberPendingEmail(""); setPendingEmail(""); setAuthMode(""); }
       setCustomer(null);
       void refresh(nextSession);
     });
@@ -101,22 +105,17 @@ export default function Store() {
     return () => { active = false; };
   }, [session]);
 
-  function openAuth(mode) { setAuthMode(mode); setAuthMessage(""); setAuthError(""); setPurchaseNotice(""); }
+  function openAuth(mode) { setAuthMode(pendingEmail ? "pending" : mode); setAuthMessage(""); setAuthError(""); setPurchaseNotice(""); }
   async function submitAuth(event) {
     event.preventDefault(); setAuthBusy(true); setAuthError(""); setAuthMessage("");
-    const email = form.email.trim().toLowerCase();
     try {
-      if (authMode === "register") {
-        const { data, error: signupError } = await supabase.auth.signUp({ email, password: form.password, options: { data: { buyer_type: "store_customer", full_name: form.name.trim(), whatsapp: form.whatsapp.trim() }, emailRedirectTo: `${window.location.origin}/tienda` } });
-        if (signupError) throw signupError;
-        if (data.session) { setSession(data.session); setAuthMode(""); setForm({ name: "", email: "", whatsapp: "", password: "" }); }
-        else setAuthMessage("Te enviamos un correo para confirmar tu cuenta. Al confirmar, inicia sesión para obtener el precio de revendedor.");
-      } else {
-        const { data, error: signinError } = await supabase.auth.signInWithPassword({ email, password: form.password });
-        if (signinError) throw signinError;
-        setSession(data.session); setAuthMode(""); setForm({ name: "", email: "", whatsapp: "", password: "" });
-      }
-    } catch (err) { setAuthError(err.message || "No se pudo completar el registro."); }
+      const result = await accessStore(authMode, form);
+      rememberPendingEmail(result.pendingEmail || "");
+      setPendingEmail(result.pendingEmail || "");
+      setForm(current => ({ ...current, password: "" }));
+      if (result.session) { setSession(result.session); setAuthMode(""); }
+      else setAuthMode("pending");
+    } catch (err) { setAuthError(storeAuthError(err)); }
     finally { setAuthBusy(false); }
   }
 
@@ -158,6 +157,9 @@ export default function Store() {
       <div className="store-account">{session ? <><span>{customer?.full_name || session.user.email}{customer?.tier === "reseller" && <small><BadgeCheck size={13} /> Revendedor</small>}</span><button type="button" onClick={signOut}>Cerrar sesión</button></> : <><button type="button" onClick={() => openAuth("login")}>Iniciar sesión</button><button className="store-register-button" type="button" onClick={() => openAuth("register")}><UserRound size={16} /> Crear cuenta</button></>}</div>
     </header>
     <section className="store-hero"><span className="store-eyebrow"><ShoppingBag size={15} /> CATÁLOGO DIGITAL</span><h1>Encuentra tu próxima plataforma.</h1><p>Elige un perfil o una cuenta completa. La disponibilidad se actualiza desde el inventario.</p><div className="store-promise"><span><Boxes size={16} /> Existencias actualizadas</span><span><MessageCircle size={16} /> WhatsApp requerido para atención</span></div></section>
+    {!session && pendingEmail && <div className="store-notice" role="status">Verificación de correo pendiente.{" "}
+      <button type="button" onClick={() => setAuthMode("pending")}>Ver opciones de verificación</button>
+    </div>}
     {purchaseNotice && <p className="store-notice" role="status">{purchaseNotice}</p>}
     {purchaseError && <p className="store-notice error" role="alert">{purchaseError}</p>}
     {error && <p className="store-notice error" role="alert">{error}</p>}
@@ -186,7 +188,13 @@ export default function Store() {
     </section> : <div className="store-empty"><span><Boxes size={23} /></span><h2>Aún no hay productos publicados</h2><p>Cuando el administrador publique cuentas con precios, aparecerán aquí.</p></div>}
     <footer className="store-footer"><LockKeyhole size={15} /> Los datos de acceso de las cuentas no se muestran en el catálogo.</footer>
 
-    {authMode && <div className="store-auth-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAuthMode(""); }}><section className="store-auth-card" role="dialog" aria-modal="true" aria-labelledby="store-auth-title"><button type="button" className="store-close" aria-label="Cerrar" onClick={() => setAuthMode("")}><X size={19} /></button><span className="store-auth-icon"><UserRound size={19} /></span><p className="store-eyebrow">CUENTA DE CLIENTE</p><h2 id="store-auth-title">{authMode === "register" ? "Crea tu cuenta" : "Inicia sesión"}</h2><p className="store-auth-subtitle">{authMode === "register" ? "Regístrate y obtén precio de revendedor." : "Entra a tu cuenta de la tienda."}</p>
+    {authMode === "pending" && <div className="store-auth-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="pending-store-title">
+      <PendingStoreEmail email={pendingEmail} onCatalog={() => setAuthMode("")} onLogin={() => {
+        setForm(current => ({ ...current, email: pendingEmail, password: "" }));
+        rememberPendingEmail(""); setPendingEmail(""); setAuthMode("login"); setAuthMessage(""); setAuthError("");
+      }} supportUrl={"https://wa.me/" + (String(import.meta.env.VITE_SUPPORT_WHATSAPP || "").replace(/\D/g, "") || "527442630170")} />
+    </section></div>}
+    {authMode && authMode !== "pending" && <div className="store-auth-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAuthMode(""); }}><section className="store-auth-card" role="dialog" aria-modal="true" aria-labelledby="store-auth-title"><button type="button" className="store-close" aria-label="Cerrar" onClick={() => setAuthMode("")}><X size={19} /></button><span className="store-auth-icon"><UserRound size={19} /></span><p className="store-eyebrow">CUENTA DE CLIENTE</p><h2 id="store-auth-title">{authMode === "register" ? "Crea tu cuenta" : "Inicia sesión"}</h2><p className="store-auth-subtitle">{authMode === "register" ? "Regístrate para comprar y consultar tus pedidos." : "Entra a tu cuenta de la tienda."}</p>
       <form onSubmit={submitAuth}>
         {authMode === "register" && <label>Nombre completo<span><UserRound size={16} /><input autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} minLength={2} maxLength={120} required placeholder="Tu nombre" /></span></label>}
         <label>Correo electrónico<span><Mail size={16} /><input type="email" autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required placeholder="tu@correo.com" /></span></label>
