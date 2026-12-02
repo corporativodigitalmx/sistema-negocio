@@ -767,3 +767,51 @@ body {
 .inventory-batch-input>small{color:#8194ac;font-size:10px}
 @media(max-width:560px){.inventory-store-prices{grid-template-columns:1fr}}
 @media(max-width:600px){.inventory-mode-options{grid-template-columns:1fr}.inventory-mode-option{min-height:135px}.inventory-batch-input-heading{align-items:flex-start;flex-direction:column}}
+
+.inventory-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 18px 0;
+}
+.inventory-list-heading h2 {
+  color: #f1f7fc;
+  font-size: 17px;
+  margin: 0 0 4px;
+}
+.inventory-list-heading p {
+  color: #aab9cc;
+  margin: 0;
+  font-size: 13px;
+}
+.inventory-view-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.inventory-view-switch button[aria-pressed="true"] {
+  color: #a4e8ff;
+  border-color: #4188a6;
+  background: #13364a;
+}
+.inventory-view-count {
+  color: #fecaca;
+  background: #562a38;
+  border-radius: 99px;
+  padding: 1px 8px;
+}
+.row-actions .renew-account-button {
+  color: #bbf7d0;
+  border-color: #397057;
+  background: #174236;
+}
+.row-actions .renew-account-button:hover:not(:disabled) {
+  color: #dcfce7;
+  background: #225945;
+}
+.row-actions .renew-account-button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
