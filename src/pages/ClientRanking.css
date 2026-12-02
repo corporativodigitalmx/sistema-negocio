@@ -1,0 +1,26 @@
+.client-ranking {
+  margin: 0 0 18px;
+  padding: clamp(14px, 2vw, 22px);
+  color: #eef5ff;
+  background: #101c2d;
+  border: 1px solid #26384d;
+  border-radius: 12px;
+}
+.client-ranking header, .client-ranking-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.client-ranking header { justify-content: space-between; }
+.client-ranking h2 { margin: 0; font-size: 1.2rem; }
+.client-ranking p, .client-ranking small { margin: 5px 0; color: #afbed0; }
+.client-ranking-controls label { display: grid; gap: 3px; font-size: .8rem; color: #afbed0; }
+.client-ranking-controls input { color-scheme: dark; border: 1px solid #34495f; border-radius: 7px; background: #101c2d; color: #eef5ff; padding: 6px 8px; }
+.client-ranking .client-ranking-range { margin: 14px 0 8px; color: #8bd4f5; font-size: .875rem; }
+.client-ranking ol { margin: 0; padding: 0; list-style: none; }
+.client-ranking li { display: grid; grid-template-columns: 1.7rem minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid #27364a; }
+.client-ranking-position { color: #8bd4f5; font-weight: 700; text-align: center; }
+.client-ranking-name { overflow-wrap: anywhere; font-weight: 600; }
+.client-ranking small { display: block; margin: 2px 0 0; font-weight: 400; }
+.client-ranking li strong { color: #e2f8ff; font-variant-numeric: tabular-nums; }
