@@ -1,0 +1,2 @@
+[functions.register-store-customer]
+verify_jwt = false
