@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Boxes, Check, CircleDollarSign, Clock3, Copy, CreditCard, MessageCircle, Plus, Search, Truck, UserRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
+import SalesCheckout from "./SalesCheckout";
 import "./Operational.css";
 
 const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
@@ -145,39 +146,15 @@ async function readSalesPages(buildQuery) {
 
 const MAX_SALE_ITEMS = 20;
 const MAX_SALE_LINES = 10;
-const newSaleLine = () => ({ key: crypto.randomUUID(), service: "", delivery_type: "profile", inventory_account_id: "", manual: false, quantity: "1", amount: "" });
-const lineCount = (lines) => lines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
-
-function SaleItem({ line, number, services, saleDate, availabilityVersion, onChange, onRemove, removable }) {
-  const [accountOptions,setAccountOptions]=useState({key:"",rows:[],error:""});
-  const optionsKey = JSON.stringify([line.service,saleDate,line.delivery_type,availabilityVersion]);
-  useEffect(() => {
-    if (!line.manual || !line.service) return;
-    let active = true;
-    supabase.rpc("available_inventory_accounts", {
-      p_service:line.service,p_sale_date:saleDate,p_delivery_type:line.delivery_type,
-    }).then(({data,error}) => {
-      if (active) setAccountOptions({key:optionsKey,rows:data||[],error:error?.message||""});
-    });
-    return ()=>{active=false;};
-  }, [line.manual,line.service,line.delivery_type,saleDate,optionsKey]);
-  const accountsCurrent = accountOptions.key === optionsKey;
-  const accountList = accountsCurrent ? accountOptions.rows : [];
-  const selectedAccount = accountList.find(account=>account.inventory_account_id===line.inventory_account_id);
-  const maxQuantity = line.manual && line.delivery_type==="full_account" ? 1
-    : selectedAccount && line.delivery_type==="profile" ? Math.min(MAX_SALE_ITEMS, Number(selectedAccount.available_profiles)) : MAX_SALE_ITEMS;
-  const eligible = (services || []).filter(item=>Number(item.accounts_with_credentials)>0);
-  return <div className="sale-item">
-    <div className="sale-item-heading"><h3>Artículo {number}</h3>{removable&&<button type="button" className="op-text-button" aria-label={`Quitar artículo ${number}`} onClick={onRemove}>Quitar</button>}</div>
-    <div className="sale-item-grid">
-      <label>Tipo de entrega<select style={field} value={line.delivery_type} onChange={e=>onChange({delivery_type:e.target.value,service:"",inventory_account_id:"",manual:false})}><option value="profile">Perfil</option><option value="full_account">Cuenta completa</option></select></label>
-      <label>Plataforma<select style={field} value={line.service} onChange={e=>onChange({service:e.target.value,inventory_account_id:"",manual:false})} required><option value="">{services===null?"Consultando plataformas…":"Selecciona una plataforma"}</option>{line.service&&!eligible.some(item=>item.service===line.service)&&<option value={line.service} disabled>{line.service} · no disponible</option>}{eligible.map(item=><option key={item.service} value={item.service}>{item.service} · {item.accounts_with_credentials} cuenta(s) disponible(s)</option>)}</select>{services&&!eligible.length&&<small className="op-hint">No hay cuentas vigentes y con accesos para esta entrega.</small>}</label>
-      <label>Cantidad<input type="number" min="1" max={maxQuantity} step="1" required style={field} value={line.quantity} onChange={e=>onChange({quantity:e.target.value})}/></label>
-      <label>Precio unitario (MXN)<input type="number" min="0" max="9999999999.99" step="0.01" style={field} value={line.amount} placeholder="0.00" onChange={e=>onChange({amount:e.target.value})}/></label>
-    </div>
-    <div className="sale-item-meta"><button type="button" className="op-text-button" disabled={!line.service} onClick={()=>onChange({manual:!line.manual,inventory_account_id:"",...(line.delivery_type==="full_account"&&!line.manual?{quantity:"1"}:{})})}>{line.manual?"Volver a asignación automática":"Elegir cuenta específica"}</button><span>Subtotal: <strong>{money(Math.round(Number(line.amount||0)*100) * Number(line.quantity) / 100)}</strong></span></div>
-    {line.manual&&<label className="sale-manual-account">Cuenta disponible<select style={field} value={selectedAccount?line.inventory_account_id:""} onChange={e=>onChange({inventory_account_id:e.target.value})} required><option value="">{!accountsCurrent?"Buscando cuentas…":"Selecciona una cuenta libre"}</option>{accountList.map(account=><option key={account.inventory_account_id} value={account.inventory_account_id}>{account.account_username||"Sin usuario guardado"}{line.delivery_type==="profile"?` · ${account.available_profiles} perfil(es) libre(s)`:" · Cuenta completa libre"}</option>)}</select>{accountsCurrent&&!accountList.length&&<small className="op-hint">{accountOptions.error||"No hay cuentas libres y con accesos guardados."}</small>}</label>}
-  </div>;
+const EMPTY_AVAILABILITY = { profile: [], full_account: [] };
+const newSaleLine = (service,delivery_type,amount="",quantity=1) => ({
+  key:crypto.randomUUID(), service, delivery_type, amount, quantity, manual:false, inventory_account_id:"",
+});
+const lineCount = (lines) => lines.reduce((sum,line)=>sum+line.quantity,0);
+function suggestedPrice(value) {
+  if (value===null || value===undefined || value==="") return "";
+  const number=Number(value);
+  return Number.isFinite(number)&&number>0&&number<10000000000 ? number.toFixed(2) : "";
 }
 
 export function Sales({ userId, canEdit, canCreateClient = false }) {
@@ -188,7 +165,11 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
   const [cancelError, setCancelError] = useState("");
   const [clients,setClients]=useState([]),[rows,setRows]=useState([]);
   const [serviceResult,setServiceResult]=useState({key:"",profile:[],full_account:[],error:""});
-  const [lines,setLines]=useState(()=>[newSaleLine()]);
+  const [lines,setLines]=useState([]);
+  const [checkoutView,setCheckoutView]=useState("catalog");
+  const [checkoutIssue,setCheckoutIssue]=useState("");
+  const [catalogPrices,setCatalogPrices]=useState({rows:[],error:false});
+  const receiptHeading=useRef(null);
   const operationRef=useRef(null);
   const submitting=useRef(false);
   const [loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[notice,setNotice]=useState(""),[query,setQuery]=useState("");
@@ -214,10 +195,47 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
     });
     return ()=>{active=false;};
   }, [canEdit,form.sale_date,servicesKey]);
+  useEffect(()=>{
+    if (!canEdit) return;
+    let active=true;
+    supabase.from("public_store_catalog").select("service,profile_price,account_price").then(({data,error})=>{
+      if (active) setCatalogPrices({rows:data||[],error:Boolean(error)});
+    });
+    return ()=>{active=false;};
+  },[canEdit]);
+  const prices=new Map(catalogPrices.rows.map(item=>[normalizeSearchText(item.service),{
+    profile:suggestedPrice(item.profile_price),full_account:suggestedPrice(item.account_price),
+  }]));
   const servicesCurrent=serviceResult.key===servicesKey;
   const quantity=lineCount(lines);
   const checkoutTotal=lines.reduce((sum,line)=>sum+Math.round(Number(line.amount||0)*100)*Number(line.quantity),0)/100;
-  const changeLine=(key,patch)=>setLines(current=>current.map(line=>line.key===key?{...line,...patch}:line));
+  const canAddLine=(service,type)=>lines.length<MAX_SALE_LINES||lines.some(line=>line.service===service&&line.delivery_type===type&&!line.manual);
+  function addLine(service,type,price) {
+    setCheckoutIssue("");
+    setLines(current=>{
+      if (lineCount(current)>=MAX_SALE_ITEMS) return current;
+      const existing=current.find(line=>line.service===service&&line.delivery_type===type&&!line.manual);
+      if (existing) return current.map(line=>line.key===existing.key?{...line,quantity:line.quantity+1}:line);
+      return current.length<MAX_SALE_LINES?[...current,newSaleLine(service,type,price)]:current;
+    });
+  }
+  function changeLine(key,patch) {
+    setCheckoutIssue("");
+    setLines(current=>current.map(line=>line.key===key?{...line,...patch}:line));
+  }
+  function removeLine(key) {
+    setCheckoutIssue("");
+    setLines(current=>current.filter(line=>line.key!==key));
+  }
+  function splitLine(key) {
+    setCheckoutIssue("");
+    setLines(current=>{
+      const source=current.find(line=>line.key===key);
+      if (!source||source.quantity<2||source.manual||current.length>=MAX_SALE_LINES) return current;
+      return current.flatMap(line=>line.key===key?
+        [{...line,quantity:line.quantity-1},newSaleLine(line.service,line.delivery_type,line.amount)]:line);
+    });
+  }
   const clientTerm = normalizeSearchText(clientSearch);
   const phoneTerm = /^[+\d\s().-]+$/.test(clientTerm) ? normalizePhone(clientTerm) : "";
   const matchingClients = clientTerm ? clients.filter(client =>
@@ -268,20 +286,20 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
   async function save(e){
     e.preventDefault();
     if (!canEdit || submitting.current) return;
-    if (duplicateClient) { setNotice(duplicatePhoneMessage); return; }
+    if (duplicateClient) { setCheckoutIssue(duplicatePhoneMessage); return; }
     if ((clientMode==="existing"&&!form.client_id)||(clientMode==="new"&&(!canCreateClient||clientForm.full_name.trim().length<2))) {
-      setNotice("Elige o registra al cliente de la venta."); return;
+      setCheckoutIssue("Elige o registra al cliente de la venta."); return;
     }
-    if (!servicesCurrent || quantity>MAX_SALE_ITEMS || lines.length>MAX_SALE_LINES || lines.some(line=>
+    if (!servicesCurrent || !lines.length || quantity>MAX_SALE_ITEMS || lines.length>MAX_SALE_LINES || lines.some(line=>
       !serviceResult[line.delivery_type].some(item=>item.service===line.service&&Number(item.accounts_with_credentials)>0) ||
       !Number.isInteger(Number(line.quantity)) || Number(line.quantity)<1 ||
-      !/^\d{1,10}(\.\d{1,2})?$/.test(line.amount||"0") ||
+      !/^(?:\d{1,10}(?:\.\d{1,2})?|\.\d{1,2})$/.test(line.amount) ||
       (line.manual&&!line.inventory_account_id))) {
-      setNotice("Revisa plataformas disponibles, cuentas específicas, cantidades e importes. Máximo 20 entregas."); return;
+      setCheckoutIssue("Revisa plataformas disponibles, cuentas específicas, cantidades e importes. Máximo 20 entregas."); return;
     }
     submitting.current=true;
     operationRef.current ??= crypto.randomUUID();
-    setSaving(true);setNotice("");setCopyNotice("");setDelivery(null);
+    setSaving(true);setNotice("");setCheckoutIssue("");setCopyNotice("");setDelivery(null);
     try {
       // Reserve explicitly selected accounts first, then full accounts before
       // automatic profiles, so an automatic profile cannot consume their capacity.
@@ -299,9 +317,9 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
           inventory_account_id:line.manual?line.inventory_account_id:null,
           quantity:Number(line.quantity),unit_amount:Number(line.amount||0)})),
       });
-      if (error) { setNotice(error.message); return; }
+      if (error) { setCheckoutIssue(error.message); return; }
       if (data?.deliveries?.length !== quantity) {
-        setNotice("No se pudo confirmar el registro. Reintenta la misma operación para evitar duplicados."); return;
+        setCheckoutIssue("No se pudo confirmar el registro. Reintenta la misma operación para evitar duplicados."); return;
       }
       operationRef.current=null;
       let offset=0;
@@ -313,12 +331,16 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
       });
       setDelivery({...data,deliveries:deliveriesByLine.sort((a,b)=>a.index-b.index).flatMap(item=>item.deliveries)});
       setForm({client_id:"",sale_date:today(),payment_status:"pending",notes:""});
-      setLines([newSaleLine()]);setClientMode("existing");setClientForm({full_name:"",phone:""});setClientSearch("");
+      setLines([]);setCheckoutView("catalog");setClientMode("existing");setClientForm({full_name:"",phone:""});setClientSearch("");
       setAvailabilityVersion(version=>version+1);
       await refresh();
       setNotice(`La venta quedó registrada: ${data.deliveries.length} entrega(s), total ${money(data.total_amount)}.`);
+      requestAnimationFrame(()=>{
+        receiptHeading.current?.focus({preventScroll:true});
+        receiptHeading.current?.scrollIntoView({block:"start"});
+      });
     } catch {
-      setNotice("No se pudo confirmar el registro. Reintenta la misma operación para evitar duplicados.");
+      setCheckoutIssue("No se pudo confirmar el registro. Reintenta la misma operación para evitar duplicados.");
     } finally {
       submitting.current=false;
       setSaving(false);
@@ -327,25 +349,29 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
   return <ModuleShell eyebrow="ASIGNACIONES E INGRESOS" title="Ventas" subtitle="Registra perfiles y cuentas completas para un cliente en una sola operación." icon={<ArrowUpRight/>}>
     <div className="op-stats"><Metric icon={<ArrowUpRight/>} label="Entregas registradas" value={rows.length}/><Metric icon={<CircleDollarSign/>} label="Importe no cancelado" value={money(total)} tone="green"/><Metric icon={<Clock3/>} label="Pendientes de cobro" value={rows.filter(r=>r.status==="pending").length} tone="amber"/></div>
     {notice&&<p className={`op-notice ${(notice.includes("La venta quedó registrada") || notice === "Venta eliminada del registro activo.")?"":"error"}`}>{notice}</p>}
-    {canEdit&&<form className="op-form" onSubmit={save}><h2>Nueva venta</h2><fieldset className="sale-checkout" disabled={saving}><div className="op-form-grid">
-      <div className="sales-client-field"><label>{clientMode==="new"?"Nuevo cliente":"Cliente registrado"}</label>{clientMode==="existing"?(selectedClient?<div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,marginTop:6,padding:11,border:"1px solid #334155",borderRadius:8,background:"#111e32"}}><span><strong>{selectedClient.full_name}</strong><small style={{display:"block",color:"#94a3b8",marginTop:3}}>{selectedClient.phone||"Sin número registrado"}</small></span><button type="button" className="op-text-button" onClick={()=>{setForm({...form,client_id:""});setClientSearch("");}}>Cambiar</button></div>:<><input type="search" style={field} aria-label="Buscar cliente por nombre o WhatsApp" placeholder="Nombre, apellido o número de WhatsApp" value={clientSearch} onChange={e=>{setClientSearch(e.target.value);setForm({...form,client_id:""});}}/><div style={{display:"grid",gap:6,marginTop:8}}>{Boolean(clientTerm)&&matchingClients.map(client=><button key={client.id} type="button" className="op-button secondary" style={{justifyContent:"space-between",textAlign:"left"}} onClick={()=>{setForm({...form,client_id:client.id});setNotice("");}}><span>{client.full_name}<small style={{display:"block",color:"#94a3b8"}}>{client.phone}</small></span><span>Elegir</span></button>)}{Boolean(clientTerm)&&!matchingClients.length&&<small className="op-hint">No encontramos clientes con ese nombre o número. Puedes registrarlo si aún no existe.</small>}</div></>):<><div className="sales-client-inputs"><input style={field} aria-label="Nombre del cliente" placeholder="Nombre completo" value={clientForm.full_name} onChange={e=>setClientForm({...clientForm,full_name:e.target.value})} minLength="2" maxLength="120" required/><input type="tel" style={field} aria-label="WhatsApp del cliente" placeholder="WhatsApp para enviar accesos" value={clientForm.phone} onChange={e=>setClientForm({...clientForm,phone:e.target.value})} maxLength="24" required/></div>{duplicateClient&&<div className="op-notice error" role="alert" style={{margin:"8px 0 0",padding:10}}>{duplicatePhoneMessage}. <button type="button" className="op-text-button" onClick={()=>{setForm({...form,client_id:duplicateClient.id});setClientSearch(duplicateClient.phone||clientForm.phone);setClientMode("existing");setClientForm({full_name:"",phone:""});setNotice("");}}>Usar cliente existente</button></div>}</>}</div>
-      {canCreateClient&&<div className="sales-new-client"><span>{clientMode==="existing"?"¿Es cliente nuevo?":"¿Ya está registrado?"}</span><button type="button" className="op-text-button" onClick={()=>{setClientMode(clientMode==="existing"?"new":"existing");setNotice("");}}><UserRound size={14}/>{clientMode==="existing"?"Agregar nuevo cliente":"Elegir cliente registrado"}</button></div>}
-      <label>Fecha de entrega<input type="date" style={field} value={form.sale_date} onChange={e=>{setForm({...form,sale_date:e.target.value});setLines(current=>current.map(line=>({...line,inventory_account_id:""})));}} required/></label>
-      <label>Estado de pago<select style={field} value={form.payment_status} onChange={e=>setForm({...form,payment_status:e.target.value})} required><option value="pending">Pendiente de pago</option><option value="paid">Pagado</option></select></label>
-      <label className="wide">Notas<input style={field} value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} maxLength={400}/></label>
-    </div>
-    <section className="sale-items" aria-labelledby="sale-items-title">
-      <h2 id="sale-items-title">Artículos de la venta</h2>
-      <p>Agrega los perfiles y cuentas completas que llevará este cliente. El estado de pago aplica a toda la operación.</p>
-      {servicesCurrent&&serviceResult.error&&<p className="op-notice error" role="alert">{serviceResult.error}</p>}
-      {lines.map((line,index)=><SaleItem key={line.key} line={line} number={index+1} saleDate={form.sale_date} availabilityVersion={availabilityVersion} services={servicesCurrent?serviceResult[line.delivery_type]:null} onChange={patch=>changeLine(line.key,patch)} removable={lines.length>1} onRemove={()=>setLines(current=>current.filter(item=>item.key!==line.key))}/>)}
-      <button type="button" className="op-button secondary" disabled={quantity>=MAX_SALE_ITEMS||lines.length>=MAX_SALE_LINES} onClick={()=>setLines(current=>[...current,newSaleLine()])}><Plus size={17}/> Agregar otro artículo</button>
-    </section>
-    <div className="sale-checkout-footer">
-      <div aria-live="polite"><small>{quantity} entrega(s) · Hasta {MAX_SALE_LINES} artículos y {MAX_SALE_ITEMS} entregas por operación</small><strong>Total: {money(checkoutTotal)}</strong></div>
-      <button className="op-button" disabled={saving||Boolean(duplicateClient)||!servicesCurrent||quantity>MAX_SALE_ITEMS}>{saving?"Registrando venta…":"Registrar operación"}</button>
-    </div></fieldset></form>}
-    {delivery&&<section className="sales-delivery-card"><header><div><span className="op-status active">Venta registrada</span><h2>Accesos para {delivery.deliveries[0].client_name}</h2><p>{delivery.deliveries.length} entrega(s) · {money(delivery.total_amount)}</p></div></header><pre>{accessMessage}</pre>{copyNotice&&<small>{copyNotice}</small>}<div className="sales-delivery-actions"><button type="button" className="op-button" onClick={copyAccess}><Copy size={16}/> Copiar accesos</button>{whatsappLink?<a className="op-button secondary" href={whatsappLink} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Enviar por WhatsApp</a>:<small>Agrega un teléfono de WhatsApp para abrir el mensaje al cliente.</small>}</div><small>WhatsApp abrirá un solo mensaje con todos los accesos para que lo revises y lo envíes.</small></section>}
+    {canEdit&&<SalesCheckout customer={<>
+      <div className="sc-client-label">{clientMode==="new"?"Nuevo cliente":"Cliente"}</div>
+      {clientMode==="existing"?(selectedClient?<div className="sc-client-selected">
+        <span className="sc-client-avatar" aria-hidden="true">{selectedClient.full_name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join("").toUpperCase()}</span>
+        <strong>{selectedClient.full_name}</strong><button type="button" className="sc-secondary" onClick={()=>{setForm(current=>({...current,client_id:""}));setClientSearch("");}}>Cambiar</button>
+      </div>:<>
+        <input className="sc-client-search" type="search" aria-label="Buscar cliente por nombre o WhatsApp" placeholder="Nombre, apellido o WhatsApp" value={clientSearch} onKeyDown={event=>{if(event.key==="Enter")event.preventDefault();}} onChange={event=>setClientSearch(event.target.value)}/>
+        {Boolean(clientTerm)&&<div className="sc-matching-clients">{matchingClients.slice(0,12).map(client=><button key={client.id} type="button" className="sc-secondary" onClick={()=>{setForm(current=>({...current,client_id:client.id}));setCheckoutIssue("");}}><strong>{client.full_name}</strong><small>{client.phone}</small></button>)}
+        {!matchingClients.length&&<p className="sc-hint">No encontramos clientes con ese nombre o número.</p>}{matchingClients.length>12&&<p className="sc-hint">Afina la búsqueda para ver más coincidencias.</p>}</div>}
+      </>):<>
+        <div className="sales-client-inputs"><input aria-label="Nombre del cliente" placeholder="Nombre completo" value={clientForm.full_name} onChange={event=>setClientForm({...clientForm,full_name:event.target.value})} minLength={2} maxLength={120} required/><input type="tel" aria-label="WhatsApp del cliente" placeholder="WhatsApp para enviar accesos" value={clientForm.phone} onChange={event=>setClientForm({...clientForm,phone:event.target.value})} maxLength={24} required/></div>
+        {duplicateClient&&<p className="sc-hint" role="alert">{duplicatePhoneMessage}. <button type="button" className="sc-secondary" onClick={()=>{setForm(current=>({...current,client_id:duplicateClient.id}));setClientSearch(duplicateClient.phone||clientForm.phone);setClientMode("existing");setClientForm({full_name:"",phone:""});setCheckoutIssue("");}}>Usar cliente existente</button></p>}
+      </>}
+      {canCreateClient&&!selectedClient&&<button type="button" className="sc-secondary sc-new-client" onClick={()=>{setClientMode(clientMode==="existing"?"new":"existing");setCheckoutIssue("");}}><UserRound size={15}/>{clientMode==="existing"?"Agregar nuevo cliente":"Elegir cliente registrado"}</button>}
+      {canCreateClient&&selectedClient&&clientMode==="new"&&<button type="button" className="sc-secondary sc-new-client" onClick={()=>{setClientMode("existing");setCheckoutIssue("");}}>Elegir cliente registrado</button>}
+    </>} dateControl={<label className="sc-date">Fecha de entrega<input type="date" value={form.sale_date} required onChange={event=>{const date=event.target.value;setForm(current=>({...current,sale_date:date}));setCheckoutIssue("");setLines(current=>current.map(line=>({...line,inventory_account_id:""})));}}/></label>}
+    form={form} onFormChange={patch=>setForm(current=>({...current,...patch}))}
+    onSubmit={save} lines={lines} prices={prices} availability={servicesCurrent?serviceResult:EMPTY_AVAILABILITY}
+    loading={!servicesCurrent} error={servicesCurrent?serviceResult.error:""} priceWarning={catalogPrices.error}
+    saving={saving} issue={checkoutIssue} quantity={quantity} total={checkoutTotal} remaining={Math.max(0,MAX_SALE_ITEMS-quantity)}
+    maxLines={MAX_SALE_LINES} onAdd={addLine} canAdd={canAddLine} onChange={changeLine} onRemove={removeLine} onSplit={splitLine}
+    view={checkoutView} onView={setCheckoutView} availabilityVersion={availabilityVersion}/>}
+    {delivery&&<section className="sales-delivery-card"><header><div><span className="op-status active">Venta registrada</span><h2 ref={receiptHeading} tabIndex={-1}>Accesos para {delivery.deliveries[0].client_name}</h2><p>{delivery.deliveries.length} entrega(s) · {money(delivery.total_amount)}</p></div></header><pre>{accessMessage}</pre>{copyNotice&&<small>{copyNotice}</small>}<div className="sales-delivery-actions"><button type="button" className="op-button" onClick={copyAccess}><Copy size={16}/> Copiar accesos</button>{whatsappLink?<a className="op-button secondary" href={whatsappLink} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Enviar por WhatsApp</a>:<small>Agrega un teléfono de WhatsApp para abrir el mensaje al cliente.</small>}</div><small>WhatsApp abrirá un solo mensaje con todos los accesos para que lo revises y lo envíes.</small></section>}
     {cancelTarget && <section className="op-form" role="alertdialog" aria-labelledby="cancel-sale-title" ref={focusCancelSection} tabIndex={-1}>
       <h2 id="cancel-sale-title">¿Eliminar esta venta?</h2>
       <p>{cancelTarget.client_name} · {cancelTarget.service} · {money(cancelTarget.amount)} · {new Date(cancelTarget.sale_date + "T12:00:00").toLocaleDateString("es-MX")}</p>
