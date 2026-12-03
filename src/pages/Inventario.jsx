@@ -11,6 +11,12 @@ const EXPORT_PAGE_SIZE = 500;
 const INVENTORY_COLUMNS = "id,user_id,created_at,service,account_label,provider,purchase_date,duration,unit,customers,cost,notes,profile_capacity,inventory_operational_status,store_published,store_title,store_description,store_public_profile_price,store_public_account_price,store_reseller_profile_price,store_reseller_account_price";
 const SERVICES = ["Netflix", "Prime Video", "Disney+", "ViX", "Spotify", "Max", "Paramount+", "Crunchyroll", "Otro"];
 const UNITS = { days: "días", months: "meses", years: "años" };
+const STANDARD_CYCLE_DAYS = 28;
+const SPOTIFY_BATCH_CYCLE_DAYS = 80;
+const MAX_ACCOUNT_COST = 9999999999.99;
+const isSpotify = (service) => service.trim().toLocaleLowerCase("es-MX") === "spotify";
+const batchCycleDays = (service) => isSpotify(service) ? SPOTIFY_BATCH_CYCLE_DAYS : STANDARD_CYCLE_DAYS;
+const blankBatch = () => ({ service: "Netflix", provider: "", purchaseDate: today(), profileCapacity: "5", cost: "" });
 
 const inventoryDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year:"numeric", month:"2-digit", day:"2-digit" });
 function today() {
@@ -92,9 +98,11 @@ function mergeCustomerNames(legacyNames, assignedNames) {
   return [...names.values()];
 }
 function toDatabase(row, userId) {
+  const cycle = Number(row.duration);
+  const validCycle = Number.isInteger(cycle) && cycle >= 1 && cycle <= 3650 && Object.hasOwn(UNITS, row.unit);
   return { id: row.id, user_id: row.ownerId || userId, service: row.service, account_label: row.accountLabel,
-    provider: row.provider, purchase_date: row.purchaseDate, duration: 28,
-    unit: "days", profile_capacity: Number(row.profileCapacity || 5), customers: row.customers, cost: row.cost === "" ? null : row.cost, notes: row.notes,
+    provider: row.provider, purchase_date: row.purchaseDate, duration: validCycle ? cycle : STANDARD_CYCLE_DAYS,
+    unit: validCycle ? row.unit : "days", profile_capacity: Number(row.profileCapacity || 5), customers: row.customers, cost: row.cost === "" ? null : row.cost, notes: row.notes,
     store_published: Boolean(row.storePublished), store_title: row.storeTitle || "", store_description: row.storeDescription || "",
     store_public_profile_price: row.storePublicProfilePrice === "" ? null : Number(row.storePublicProfilePrice),
     store_public_account_price: row.storePublicAccountPrice === "" ? null : Number(row.storePublicAccountPrice),
@@ -105,7 +113,7 @@ function blank() {
   return { service: "Netflix", accountLabel: generateAccountIdentifier("Netflix"), accessUsername: "", accessPassword: "", provider: "", purchaseDate: today(), duration: "28", unit: "days", profileCapacity: "5", customers: "", cost: "", notes: "", storePublished: false, storeTitle: "", storeDescription: "", storePublicProfilePrice: "", storePublicAccountPrice: "", storeResellerProfilePrice: "", storeResellerAccountPrice: "" };
 }
 function formFrom(row) {
-  return { service: row.service, accountLabel: row.accountLabel, provider: row.provider, purchaseDate: row.purchaseDate, duration: "28", unit: "days", profileCapacity: String(row.profileCapacity ?? 5), customers: (row.customers || []).join(", "), cost: row.cost ?? "", notes: row.notes || "", storePublished: row.storePublished || false, storeTitle: row.storeTitle || row.service, storeDescription: row.storeDescription || "", storePublicProfilePrice: row.storePublicProfilePrice ?? "", storePublicAccountPrice: row.storePublicAccountPrice ?? "", storeResellerProfilePrice: row.storeResellerProfilePrice ?? "", storeResellerAccountPrice: row.storeResellerAccountPrice ?? "" };
+  return { service: row.service, accountLabel: row.accountLabel, provider: row.provider, purchaseDate: row.purchaseDate, duration: String(row.duration ?? STANDARD_CYCLE_DAYS), unit: row.unit || "days", profileCapacity: String(row.profileCapacity ?? 5), customers: (row.customers || []).join(", "), cost: row.cost ?? "", notes: row.notes || "", storePublished: row.storePublished || false, storeTitle: row.storeTitle || row.service, storeDescription: row.storeDescription || "", storePublicProfilePrice: row.storePublicProfilePrice ?? "", storePublicAccountPrice: row.storePublicAccountPrice ?? "", storeResellerProfilePrice: row.storeResellerProfilePrice ?? "", storeResellerAccountPrice: row.storeResellerAccountPrice ?? "" };
 }
 function parseInventoryBatch(value, defaults) {
   const lines = value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -113,6 +121,11 @@ function parseInventoryBatch(value, defaults) {
   if (lines.length > 10) return { error: "Puedes agregar hasta 10 cuentas por lote." };
   const sharedCapacity = Number(defaults.profileCapacity);
   if (!Number.isInteger(sharedCapacity) || sharedCapacity < 1 || sharedCapacity > 20) return { error: "La capacidad debe ser de 1 a 20 perfiles." };
+  const rawCost = defaults.cost.trim();
+  const sharedCost = rawCost === "" ? "" : Number(rawCost);
+  if (rawCost !== "" && (!/^(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$/.test(rawCost) || !Number.isFinite(sharedCost) || sharedCost > MAX_ACCOUNT_COST)) {
+    return { error: "Indica un costo por cuenta válido, con un máximo de dos decimales." };
+  }
   const rows = [];
   for (const [index, line] of lines.entries()) {
     // Split only the identity columns. Everything after the email belongs to
@@ -126,7 +139,8 @@ function parseInventoryBatch(value, defaults) {
     const secondField = (secondSeparator < 0
       ? line.slice(firstSeparator + delimiter.length)
       : line.slice(firstSeparator + delimiter.length, secondSeparator)).trim();
-    const service = secondSeparator < 0 ? defaults.service : firstField;
+    const serviceText = secondSeparator < 0 ? defaults.service : firstField;
+    const service = isSpotify(serviceText) ? "Spotify" : serviceText;
     const accessUsername = secondSeparator < 0 ? firstField : secondField;
     const accessPassword = (secondSeparator < 0
       ? line.slice(firstSeparator + delimiter.length)
@@ -141,6 +155,9 @@ function parseInventoryBatch(value, defaults) {
       provider: defaults.provider.trim(),
       profileCapacity: sharedCapacity,
       purchaseDate: defaults.purchaseDate,
+      duration: batchCycleDays(service),
+      unit: "days",
+      cost: sharedCost,
     };
     if (!row.service || row.service.length > 100) return { error: `Línea ${index + 1}: indica una plataforma válida.` };
     if (!validEmail(row.accessUsername) || row.accessUsername.length > 254) return { error: `Línea ${index + 1}: escribe un correo electrónico válido.` };
@@ -178,7 +195,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState("");
-  const [batchDefaults, setBatchDefaults] = useState({ service: "Netflix", provider: "", purchaseDate: today(), profileCapacity: "5" });
+  const [batchDefaults, setBatchDefaults] = useState(blankBatch);
   const [batchSaving, setBatchSaving] = useState(false);
   const [batchNotice, setBatchNotice] = useState("");
   const [issueOpen, setIssueOpen] = useState(false);
@@ -432,7 +449,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
     if (mode === "single") { openNew(); return; }
     setBatchText("");
     setBatchNotice("");
-    setBatchDefaults({ service: "Netflix", provider: "", purchaseDate: today(), profileCapacity: "5" });
+    setBatchDefaults(blankBatch());
     setBatchOpen(true);
   }
   async function openEdit(row) {
@@ -478,7 +495,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
     };
     const row = {
       id: editingId || id(), service: form.service, accountLabel: form.accountLabel.trim(),
-      provider: form.provider.trim(), purchaseDate: form.purchaseDate, duration: 28, unit: "days",
+      provider: form.provider.trim(), purchaseDate: form.purchaseDate, duration, unit: form.unit,
       profileCapacity,
       customers: form.customers.split(/[,\n]/).map((name) => name.trim()).filter(Boolean),
       cost: form.cost === "" ? "" : Number(form.cost), notes: form.notes.trim(),
@@ -525,7 +542,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
     if (parsed.error) { setBatchNotice(parsed.error); return; }
     setBatchSaving(true);
     const rowsToInsert = parsed.rows.map((row) => toDatabase({
-      ...row, ownerId: userId, duration: 28, unit: "days", customers: [], cost: "", notes: "",
+      ...row, ownerId: userId, customers: [], notes: "",
       storePublished: false, storeTitle: "", storeDescription: "", storePublicProfilePrice: "",
       storePublicAccountPrice: "", storeResellerProfilePrice: "", storeResellerAccountPrice: "",
     }, userId));
@@ -770,6 +787,8 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
           <label>Proveedor general<input value={batchDefaults.provider} onChange={(event) => setBatchDefaults((current) => ({ ...current, provider: event.target.value }))} placeholder="Nombre del proveedor" maxLength={100} required /></label>
           <label>Fecha de compra general<input type="date" value={batchDefaults.purchaseDate} onChange={(event) => setBatchDefaults((current) => ({ ...current, purchaseDate: event.target.value }))} required /></label>
           <label>Perfiles por cuenta<input type="number" min="1" max="20" value={batchDefaults.profileCapacity} onChange={(event) => setBatchDefaults((current) => ({ ...current, profileCapacity: event.target.value }))} required /></label>
+          <label>Costo de compra por cuenta (opcional)<span className="currency-field"><b>$</b><input name="batchCost" type="number" min="0" max={MAX_ACCOUNT_COST} step="0.01" inputMode="decimal" placeholder="0.00" value={batchDefaults.cost} onChange={(event) => setBatchDefaults((current) => ({ ...current, cost: event.target.value }))} /></span><small>En MXN. Se aplica a cada cuenta, no al lote completo.</small></label>
+          <label>Vigencia del servicio general<input name="batchDuration" value={batchCycleDays(batchDefaults.service) + " días"} readOnly /><small>Si indicas otra plataforma en una línea, se usa su vigencia: Spotify 80 días; las demás 28.</small></label>
           <div className="inventory-batch-input span-two">
             <div className="inventory-batch-input-heading"><label htmlFor="inventory-batch-list">Lista de cuentas</label><button className="inv-button secondary" type="button" onClick={pasteBatchFromClipboard}><ClipboardPaste size={16} /> Pegar portapapeles</button></div>
             <textarea id="inventory-batch-list" value={batchText} onChange={(event) => { setBatchText(event.target.value); setBatchNotice(""); }} rows="8" placeholder={"Una cuenta por línea:\ncorreo1@email.com | contraseña1\ncorreo2@email.com | contraseña2\n\nO especifica servicio: Max | correo@email.com | contraseña"} required />
@@ -791,7 +810,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
           <label>Proveedor<input name="provider" list="inventory-provider-options" value={form.provider} onChange={changeForm} placeholder="Nombre del proveedor" maxLength={100} required /><datalist id="inventory-provider-options">{supplierSuggestions.map((supplier)=><option key={supplier.name} value={supplier.name}/>)}</datalist></label>
           <label>Fecha de compra<input name="purchaseDate" type="date" value={form.purchaseDate} onChange={changeForm} required /></label>
           <label>Perfiles disponibles<input name="profileCapacity" type="number" min="1" max="20" value={form.profileCapacity} onChange={changeForm} required /><small>Cuántos perfiles puede compartir esta cuenta.</small></label>
-          <label>Duración del ciclo<input value="28 días" readOnly /></label>
+          <label>Duración del ciclo<input value={form.duration + " " + (UNITS[form.unit] || "días")} readOnly /></label>
           <label>Vencimiento calculado<input value={dateLabel(expiration(form.purchaseDate, form.duration, form.unit))} readOnly /></label>
           <label className="span-two">Cliente o clientes<textarea name="customers" value={form.customers} onChange={changeForm} placeholder="Nombres separados por coma; déjalo vacío si aún está libre." rows="2" maxLength={500} /></label>
           <label>Costo de compra (opcional)<span className="currency-field"><b>$</b><input name="cost" type="number" min="0" step="0.01" value={form.cost} onChange={changeForm} placeholder="0.00" /></span></label>
