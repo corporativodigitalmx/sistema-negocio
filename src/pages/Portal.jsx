@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, ArrowDownLeft, ArrowRight, BadgeCheck, Bell, Boxes, Check, ChevronRight,
   CircleAlert, Clock3, Copy, CreditCard, Headphones, History, LayoutDashboard,
-  LifeBuoy, LogOut, Menu, Package, RefreshCw, Search, Send, ShieldCheck,
+  LifeBuoy, LogOut, Menu, Package, Plus, RefreshCw, Search, Send, ShieldCheck,
   ShoppingBag, ShoppingCart, UserRound, WalletCards, X
 } from "lucide-react";
 import { supabase, supabasePreviewConfigMissing } from "../lib/supabaseClient";
 import PendingStoreEmail from "./PendingStoreEmail";
 import { accessStore, readPendingEmail, rememberPendingEmail, storeAuthError } from "../lib/storefrontAuth";
 import "./Portal.css";
+import "./PortalHome.css";
 import CatalogShowcase, { CatalogNavigation } from "./CatalogShowcase";
 
 const money = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
@@ -491,13 +492,72 @@ function CustomerArea(p) {
   </div>;
 }
 
+function HomeShortcut({ icon: Icon, label, description, onClick, href }) {
+  const content = <>
+    <span className="portal-home-shortcut-icon"><Icon size={19} aria-hidden="true" /></span>
+    <span className="portal-home-shortcut-copy"><strong>{label}</strong><small>{description}</small></span>
+    <ArrowRight className="portal-home-shortcut-arrow" size={17} aria-hidden="true" />
+  </>;
+  return href
+    ? <a className="portal-home-shortcut" href={href} target="_blank" rel="noreferrer">{content}</a>
+    : <button className="portal-home-shortcut" type="button" onClick={onClick}>{content}</button>;
+}
+
 function HomePage(p) {
-  return <div className="portal-dashboard"><PageHeader eyebrow="TU CUENTA" title={"Hola, " + (p.profile?.full_name || "cliente").split(" ")[0]} description="Administra tus compras, saldo y productos desde este espacio." action={<button className="portal-secondary-button" onClick={() => p.navigate("catalog")}><ShoppingBag size={16} />Explorar catálogo</button>} />
-    <div className="portal-stat-grid"><Stat icon={WalletCards} label="Saldo disponible" value={cash(p.wallet?.balance)} foot="Saldo prepago para tus compras" /><Stat icon={Package} label="Productos comprados" value={String(p.purchases.length)} foot="Consulta accesos y vigencias" /><Stat icon={Clock3} label="Próximos vencimientos" value={String(p.notifications.expiring.length)} foot="Dentro de los próximos 7 días" /><Stat icon={Bell} label="Avisos por revisar" value={String(p.notifications.count)} foot="Recargas, renovaciones y vigencias" /></div>
-    {p.supportUrl && <a className="portal-whatsapp-banner" href={p.supportUrl} target="_blank" rel="noreferrer"><span><Headphones size={20} /></span><div><strong>¿Necesitas ayuda?</strong><small>Escribe al equipo de soporte por WhatsApp.</small></div><ChevronRight size={18} /></a>}
-    <div className="portal-home-grid"><section className="portal-panel"><header><div><span className="portal-eyebrow">ACTIVIDAD RECIENTE</span><h2>Compras recientes</h2></div><button className="portal-link-button" onClick={() => p.navigate("products")}>Ver historial <ArrowRight size={14} /></button></header>{p.purchases.length ? <div className="portal-list">{p.purchases.slice(0, 5).map((item) => <PurchaseRow key={item.sale_id} item={item} />)}</div> : <Empty text="Aún no tienes compras. Explora el catálogo para comenzar." />}</section>
-      <section className="portal-panel"><header><div><span className="portal-eyebrow">TUS PRODUCTOS</span><h2>Vigencias próximas</h2></div><button className="portal-link-button" onClick={() => p.navigate("renewals")}>Renovaciones <ArrowRight size={14} /></button></header>{p.notifications.expiring.length ? <div className="portal-list">{p.notifications.expiring.slice(0, 5).map((item) => <PurchaseRow key={item.sale_id} item={item} />)}</div> : <Empty text="No tienes productos por vencer esta semana." />}</section></div>
-    <div className="portal-trust-note"><ShieldCheck size={16} /><span>Los precios y la disponibilidad se verifican en el servidor al procesar cada compra.</span></div>
+  const firstName = p.profile?.full_name?.trim().split(/\s+/)[0] || "cliente";
+  const balanceReady = p.wallet?.balance !== null && p.wallet?.balance !== undefined && Number.isFinite(Number(p.wallet.balance));
+  const purchaseCount = p.purchases.length;
+  const expiring = p.notifications.expiring;
+  const upcoming = [...expiring].sort((a, b) => String(a.expires_on || "").localeCompare(String(b.expires_on || ""))).slice(0, 3);
+  function openTopUp() {
+    p.navigate("wallet");
+    requestAnimationFrame(() => {
+      const heading = document.getElementById("portal-wallet-topup");
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: "start" });
+    });
+  }
+  return <div className="portal-dashboard portal-wallet-home">
+    <PageHeader eyebrow="TU CUENTA" title={`Hola, ${firstName}`} description="Tu saldo, tus compras y tus vigencias en un solo lugar." />
+    <div className="portal-wallet-home-grid">
+      <section className="portal-home-wallet-hero" aria-labelledby="portal-home-wallet-title">
+        <div className="portal-home-wallet-art" aria-hidden="true"><WalletCards size={104} strokeWidth={1.65} /></div>
+        <span className="portal-eyebrow">MONEDERO</span>
+        <h2 id="portal-home-wallet-title">Saldo disponible</h2>
+        {balanceReady ? <div className="portal-home-wallet-amount"><strong>{cash(p.wallet.balance)}</strong><small>MXN</small></div>
+          : <p className="portal-home-wallet-unavailable">Saldo no disponible</p>}
+        <p className="portal-home-wallet-caption">Usa tu saldo para comprar en el catálogo.</p>
+        <div className="portal-home-wallet-actions">
+          <button className="portal-primary-button" type="button" onClick={openTopUp}><Plus size={17} aria-hidden="true" /> Recargar saldo</button>
+          <button className="portal-secondary-button" type="button" onClick={() => p.navigate("catalog")}><ShoppingBag size={17} aria-hidden="true" /> Explorar catálogo</button>
+        </div>
+      </section>
+      <section className="portal-panel portal-home-shortcuts" aria-labelledby="portal-home-shortcuts-title">
+        <header><div><span className="portal-eyebrow">ATAJOS</span><h2 id="portal-home-shortcuts-title">¿Qué quieres hacer?</h2></div></header>
+        <div className="portal-home-shortcut-list">
+          <HomeShortcut icon={Package} label="Mis productos" description={`${purchaseCount} ${purchaseCount === 1 ? "compra registrada" : "compras registradas"}`} onClick={() => p.navigate("products")} />
+          <HomeShortcut icon={RefreshCw} label="Renovar productos" description="Consulta fechas y solicitudes" onClick={() => p.navigate("renewals")} />
+          {p.supportUrl && <HomeShortcut icon={Headphones} label="Pedir ayuda" description="Soporte por WhatsApp" href={p.supportUrl} />}
+        </div>
+      </section>
+      <section className="portal-panel portal-home-recent">
+        <header><div><span className="portal-eyebrow">ACTIVIDAD</span><h2>Compras recientes</h2></div><button className="portal-link-button" type="button" onClick={() => p.navigate("products")}>Ver historial <ArrowRight size={15} aria-hidden="true" /></button></header>
+        {purchaseCount ? <div className="portal-home-purchase-list">{p.purchases.slice(0, 3).map(item => <PurchaseRow key={item.sale_id} item={item} />)}</div>
+          : <Empty text="Aún no tienes compras. Explora el catálogo para comenzar." />}
+      </section>
+      <section className="portal-panel portal-home-followup">
+        <header><div><span className="portal-eyebrow">SEGUIMIENTO</span><h2>Vigencias y avisos</h2></div><Clock3 size={21} aria-hidden="true" /></header>
+        {upcoming.length ? <div className="portal-home-upcoming">
+          <p className="portal-home-upcoming-count"><Clock3 size={16} aria-hidden="true" /> {expiring.length} {expiring.length === 1 ? "producto por vencer" : "productos por vencer"} en los próximos 7 días</p>
+          <div className="portal-home-purchase-list">{upcoming.map(item => <PurchaseRow key={item.sale_id} item={item} showExpiry />)}</div>
+        </div> : <div className="portal-home-status-ok"><Check size={20} aria-hidden="true" /><div><strong>Sin vencimientos esta semana</strong><small>Consulta tus vigencias cuando lo necesites.</small></div></div>}
+        <div className="portal-home-followup-actions">
+          <button className="portal-link-button" type="button" onClick={() => p.navigate("renewals")}><RefreshCw size={15} aria-hidden="true" /> Renovaciones</button>
+          <button className="portal-link-button" type="button" onClick={() => p.navigate("notifications")}><Bell size={15} aria-hidden="true" /> Avisos · {p.notifications.count}</button>
+        </div>
+      </section>
+    </div>
+    <div className="portal-trust-note"><ShieldCheck size={16} aria-hidden="true" /><span>Los precios y la disponibilidad se verifican en el servidor al procesar cada compra.</span></div>
   </div>;
 }
 
@@ -515,7 +575,7 @@ function WalletPage(p) {
   const wallet = p.wallet || {};
   return <div><PageHeader eyebrow="SALDO Y MOVIMIENTOS" title="Mi monedero" description="Solicita una recarga y administración acreditará el saldo cuando verifique el depósito." />
     <div className="portal-wallet-layout"><section className="portal-wallet-balance"><span className="portal-wallet-symbol"><WalletCards size={22} /></span><small>Saldo disponible</small><strong>{cash(wallet.balance)}</strong><p>Tu saldo es prepago y no puede quedar negativo.</p>{wallet.credit_enabled && Number(wallet.credit_available) > 0 && <div className="portal-credit-note"><BadgeCheck size={15} />Acuerdo especial disponible: {cash(wallet.credit_available)}</div>}</section>
-      <section className="portal-panel"><header><div><span className="portal-eyebrow">SOLICITAR RECARGA</span><h2>Agregar saldo</h2></div></header><form className="portal-form" onSubmit={p.sendTopUp}><label>Importe en MXN<input type="number" min="1" max="999999999.99" step="0.01" required value={p.topUp.amount} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { amount: e.target.value }))} placeholder="500.00" /></label><label>Referencia o nota de transferencia<textarea rows="3" maxLength="1000" value={p.topUp.notes} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { notes: e.target.value }))} placeholder="Banco, fecha y últimos dígitos de la referencia" /></label><button className="portal-primary-button" disabled={p.busy === "topup"}>{p.busy === "topup" ? "Enviando…" : "Enviar solicitud"}<Send size={16} /></button></form></section>
+      <section className="portal-panel"><header><div><span className="portal-eyebrow">SOLICITAR RECARGA</span><h2 id="portal-wallet-topup" tabIndex={-1}>Agregar saldo</h2></div></header><form className="portal-form" onSubmit={p.sendTopUp}><label>Importe en MXN<input type="number" min="1" max="999999999.99" step="0.01" required value={p.topUp.amount} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { amount: e.target.value }))} placeholder="500.00" /></label><label>Referencia o nota de transferencia<textarea rows="3" maxLength="1000" value={p.topUp.notes} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { notes: e.target.value }))} placeholder="Banco, fecha y últimos dígitos de la referencia" /></label><button className="portal-primary-button" disabled={p.busy === "topup"}>{p.busy === "topup" ? "Enviando…" : "Enviar solicitud"}<Send size={16} /></button></form></section>
     </div>
     <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">LIBRO DE MOVIMIENTOS</span><h2>Actividad del monedero</h2></div><span className="portal-muted">{wallet.movements?.length || 0} movimientos</span></header>
       {wallet.movements?.length ? <div className="portal-table-wrap"><table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Referencia</th><th>Importe</th><th>Saldo después</th></tr></thead><tbody>{wallet.movements.map((entry) => <tr key={entry.id}><td>{date(entry.created_at)}</td><td>{movementNames[entry.kind] || entry.kind}</td><td>{entry.transfer_reference || "—"}</td><td className={entry.kind.startsWith("purchase") ? "negative" : "positive"}>{entry.kind.startsWith("purchase") ? "−" : "+"}{cash(entry.amount)}</td><td>{cash(entry.balance_after)}</td></tr>)}</tbody></table></div> : <Empty text="Aquí aparecerán las recargas y compras registradas." />}
@@ -644,8 +704,23 @@ function CustomerAdmin(p) {
 function Stat({ icon: Icon, label, value, foot }) {
   return <article className="portal-stat"><span className="portal-stat-icon"><Icon size={18} /></span><small>{label}</small><strong>{value}</strong><span>{foot}</span></article>;
 }
-function PurchaseRow({ item }) {
-  return <div className="portal-list-row"><span className="portal-list-icon"><Package size={17} /></span><div className="portal-list-copy"><strong>{item.service} · {item.profile_name || "Producto"}</strong><small>{date(item.created_at)} · Vence {date(item.expires_on)}</small></div><strong className="portal-row-amount">{cash(item.amount)}</strong></div>;
+function PurchaseRow({ item, showExpiry = false }) {
+  const service = item.service || "Producto";
+  const name = service.toLocaleLowerCase("es-MX");
+  const brand = name.startsWith("canva") ? "canva" : /^(?:hbo\s+)?max(?:\s|$)/.test(name) ? "max"
+    : name.startsWith("netflix") ? "netflix" : name.startsWith("spotify") ? "spotify" : "";
+  const dateDetail = item.state === "cancelled" ? "Cancelado"
+    : item.expires_on ? `Vence el ${date(item.expires_on)}` : item.manual_delivery ? "Producto" : "Sin fecha de vencimiento";
+  return <div className="portal-home-purchase">
+    <span className={`portal-home-product-mark ${brand}`} aria-hidden="true">
+      {brand === "max" ? "max" : brand ? service.slice(0, 1).toUpperCase() : <Package size={17} />}
+    </span>
+    <div className="portal-home-purchase-copy">
+      <strong>{service}{item.profile_name ? ` · ${item.profile_name}` : ""}</strong>
+      <small>{showExpiry ? dateDetail : `${date(item.created_at)} · ${dateDetail}`}</small>
+    </div>
+    {!showExpiry && <strong className="portal-home-purchase-amount">{cash(item.amount)}</strong>}
+  </div>;
 }
 function Empty({ text }) { return <div className="portal-empty"><span><Boxes size={21} /></span><p>{text}</p></div>; }
 function Dialog({ title, onClose, children }) {

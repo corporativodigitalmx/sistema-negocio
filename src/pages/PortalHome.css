@@ -1,0 +1,180 @@
+.portal-wallet-home .portal-page-heading { margin-bottom: 17px; }
+.portal-wallet-home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+.portal-wallet-home-grid > .portal-panel {
+  background: #101c2c;
+  border: 1px solid #31465d;
+  border-radius: 15px;
+  margin: 0;
+  padding: 15px;
+  min-width: 0;
+}
+.portal-wallet-home-grid > .portal-panel > header {
+  margin-bottom: 10px;
+  align-items: flex-start;
+  gap: 7px;
+}
+.portal-wallet-home-grid > .portal-panel > header h2 {
+  margin: 3px 0 0;
+  font-size: 19px;
+  color: #f1f6ff;
+  letter-spacing: -.02em;
+}
+.portal-home-wallet-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 217px;
+  padding: clamp(15px, 2vw, 24px);
+  color: #f3fffc;
+  border: 1px solid #426f78;
+  border-radius: 15px;
+  background: linear-gradient(124deg, #173747 0%, #174e48 71%, #1b545b 100%);
+}
+.portal-home-wallet-hero .portal-eyebrow,
+.portal-wallet-home-grid .portal-eyebrow { color: #8af2d5; }
+.portal-home-wallet-hero h2 {
+  margin: 7px 0 3px;
+  color: #effffb;
+  font-size: clamp(17px, 2vw, 21px);
+}
+.portal-home-wallet-amount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.portal-home-wallet-amount strong {
+  font-size: clamp(34px, 5vw, 53px);
+  line-height: 1.04;
+  letter-spacing: -.045em;
+  overflow-wrap: anywhere;
+}
+.portal-home-wallet-amount small { color: #d4f3ec; font-size: 12px; font-weight: 800; }
+.portal-home-wallet-caption,.portal-home-wallet-unavailable {
+  margin: 8px 0 12px;
+  color: #d5eeed;
+  font-size: 14px;
+}
+.portal-home-wallet-unavailable { font-weight: 750; }
+.portal-home-wallet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.portal-home-wallet-actions .portal-primary-button {
+  background: #85eed3;
+  color: #13382e;
+  border: 1px solid #85eed3;
+  box-shadow: none;
+}
+.portal-home-wallet-actions .portal-primary-button:hover { background: #aaf6e2; }
+.portal-home-wallet-actions .portal-secondary-button {
+  background: #152f45;
+  border: 1px solid #6b8b9b;
+  color: #e9f6fc;
+}
+.portal-home-wallet-art {
+  position: absolute;
+  z-index: -1;
+  right: 6%;
+  top: 16%;
+  display: grid;
+  place-items: center;
+  width: clamp(98px, 14vw, 159px);
+  aspect-ratio: 1;
+  border: 1px solid currentColor;
+  border-radius: 25%;
+  color: #83eace;
+  opacity: .23;
+  transform: rotate(-13deg);
+  pointer-events: none;
+}
+.portal-home-wallet-art svg { width: 68%; height: 68%; }
+.portal-home-shortcut-list { display: grid; gap: 6px; }
+.portal-home-shortcut {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  min-width: 0;
+  min-height: 45px;
+  width: 100%;
+  padding: 6px 8px;
+  background: #142337;
+  border: 1px solid #3a526b;
+  border-radius: 9px;
+  color: #eff6ff;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.portal-home-shortcut:hover { border-color: #75b9af; background: #193046; }
+.portal-home-shortcut-icon,.portal-home-product-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #9ff4dd;
+  background: #1b453e;
+}
+.portal-home-shortcut-copy,.portal-home-purchase-copy { flex: 1; min-width: 0; }
+.portal-home-shortcut-copy strong,.portal-home-purchase-copy strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.portal-home-shortcut-copy small,.portal-home-purchase-copy small,.portal-home-status-ok small {
+  display: block;
+  color: #b8cce1;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.portal-home-shortcut-arrow,.portal-home-followup > header > svg { color: #8af2d5; flex: none; }
+.portal-home-purchase-list { display: grid; }
+.portal-home-purchase {
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-top: 1px solid #31465d;
+  padding: 8px 0;
+}
+.portal-home-product-mark { color: #e1eeff; background: #233957; font-weight: 800; }
+.portal-home-product-mark.canva { background: linear-gradient(140deg, #245d72, #555195); }
+.portal-home-product-mark.max { background: #453c7a; font-size: 12px; }
+.portal-home-product-mark.netflix { background: #512a3b; color: #ffb0be; }
+.portal-home-product-mark.spotify { background: #214d3d; color: #a7efc6; }
+.portal-home-purchase-amount { flex: none; color: #eff5ff; font-variant-numeric: tabular-nums; }
+.portal-home-status-ok,.portal-home-upcoming-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid #45756c;
+  border-radius: 9px;
+  background: #193d38;
+  color: #d9fff3;
+  margin: 0;
+}
+.portal-home-status-ok svg,.portal-home-upcoming-count svg { flex: none; }
+.portal-home-upcoming-count { margin-bottom: 7px; color: #ffe4aa; border-color: #716244; background: #3d3425; font-size: 13px; }
+.portal-home-followup-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; }
+.portal-wallet-home :is(button,a):focus-visible { outline: 2px solid #a6f8e4; outline-offset: 2px; }
+#portal-wallet-topup { scroll-margin-top: 18px; }
+@media(max-width: 850px) {
+  .portal-wallet-home-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .portal-wallet-home-grid > .portal-panel { padding: 12px; }
+  .portal-wallet-home .portal-page-heading { margin-bottom: 12px; }
+  .portal-home-wallet-art { top: 14%; opacity: .16; }
+  .portal-home-wallet-hero { min-height: auto; }
+  .portal-home-shortcut { min-height: 44px; }
+}
+@media(max-width: 390px) {
+  .portal-home-wallet-actions > button { flex: 1 1 auto; justify-content: center; }
+  .portal-wallet-home-grid > .portal-panel > header { flex-wrap: wrap; }
+}
