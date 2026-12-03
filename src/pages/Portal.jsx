@@ -28,6 +28,21 @@ const nav = [
   ["renewals", "Renovaciones", RefreshCw], ["warranty", "Garantías", LifeBuoy],
   ["notifications", "Avisos", Bell], ["profile", "Mi perfil", UserRound],
 ];
+const adminNav = [
+  ["overview", "Resumen", LayoutDashboard, "Revisa la actividad y las solicitudes que requieren atención."],
+  ["customers", "Clientes y precios", UserRound, "Consulta los clientes y distribuidores registrados en la tienda y ajusta sus precios."],
+  ["wallet", "Recargas", WalletCards, "Revisa las solicitudes de saldo antes de acreditar una transferencia."],
+  ["reports", "Garantías", LifeBuoy, "Atiende los reportes de acceso que envían los clientes desde la tienda."],
+  ["renewals", "Renovaciones", RefreshCw, "Da seguimiento a las solicitudes enviadas desde la tienda. Las cuentas vencidas del negocio se gestionan en Inventario."],
+  ["inventory", "Disponibilidad", Boxes, "Revisa las existencias, publica cuentas disponibles y configura precios."],
+  ["audit", "Auditoría", Activity, "Consulta el historial de cambios administrativos de la tienda."],
+];
+const adminResults = { customers: [], walletRequests: [], reports: [], renewals: [], audit: [], catalog: [], inventory: [] };
+const adminSources = { customers: "customers", wallet: "walletRequests", reports: "reports", renewals: "renewals", inventory: "inventory", audit: "audit" };
+const readAdminTab = () => {
+  const requested = new URLSearchParams(window.location.search).get("modulo");
+  return adminNav.some(([id]) => id === requested) ? requested : "overview";
+};
 const movementNames = { deposit: "Recarga aprobada", purchase_balance: "Compra con saldo", purchase_credit: "Compra con acuerdo especial", credit_limit: "Ajuste de acuerdo", credit_payment: "Abono a crédito" };
 const requestNames = { pending: "En revisión", approved: "Aprobada", rejected: "Rechazada" };
 const reportNames = { "CONTRASEÑA INCORRECTA": "La contraseña no funciona", "PIDE PAGO": "La plataforma pide un pago", SUSPENDIDA: "La cuenta está suspendida", BLOQUEADA: "La cuenta está bloqueada", OTRO: "Otro problema" };
@@ -46,14 +61,16 @@ export default function Portal() {
   const [authMode, setAuthMode] = useState(() => window.location.hash.includes("type=recovery") ? "recovery" : "login");
   const [authForm, setAuthForm] = useState({ name: "", whatsapp: "", email: "", password: "" });
   const [authMessage, setAuthMessage] = useState(""), [authError, setAuthError] = useState("");
-  const [isAdmin, setIsAdmin] = useState(false), [section, setSection] = useState(window.location.pathname.endsWith("/admin") ? "admin" : "home");
+  const [isAdmin, setIsAdmin] = useState(false), [section, setSection] = useState("home");
+  const [adminTab, setAdminTab] = useState(readAdminTab);
   const [refreshKey, setRefreshKey] = useState(0);
   const [profile, setProfile] = useState(null), [wallet, setWallet] = useState(null), [catalog, setCatalog] = useState([]);
   const [purchases, setPurchases] = useState([]), [storeInfo, setStoreInfo] = useState({ accounts: [], reports: [] }), [renewals, setRenewals] = useState([]);
   const [cart, setCart] = useState([]), [paymentMethod, setPaymentMethod] = useState("balance"), [receiptBySale, setReceiptBySale] = useState({});
   const [topUp, setTopUp] = useState({ amount: "", notes: "" }), [profileDraft, setProfileDraft] = useState({ full_name: "", whatsapp: "" });
   const [reportDraft, setReportDraft] = useState(null), [renewalDraft, setRenewalDraft] = useState(null);
-  const [adminData, setAdminData] = useState({ customers: [], walletRequests: [], reports: [], accounts: [], renewals: [], audit: [], catalog: [], inventory: [] });
+  const [adminData, setAdminData] = useState(adminResults);
+  const [adminFailures, setAdminFailures] = useState({});
   const [selectedCustomer, setSelectedCustomer] = useState(null), [customerWallet, setCustomerWallet] = useState(null), [customerPrices, setCustomerPrices] = useState([]);
   const [priceDrafts, setPriceDrafts] = useState({}), [basePriceDrafts, setBasePriceDrafts] = useState({});
   const [referenceDrafts, setReferenceDrafts] = useState({}), [responseDrafts, setResponseDrafts] = useState({}), [creditLimitDraft, setCreditLimitDraft] = useState("");
@@ -78,31 +95,35 @@ export default function Portal() {
       if (!session?.user?.id) { setLoading(false); return; }
       setLoading(true); setError(""); setNotice("");
       try {
-        const { data: access } = await supabase.from("user_access").select("role").eq("user_id", session.user.id).maybeSingle();
+        const { data: access, error: accessError } = await supabase.from("user_access").select("role").eq("user_id", session.user.id).maybeSingle();
+        if (accessError) throw new Error("No se pudo comprobar tu acceso al portal. Actualiza la página para reintentar.");
         const admin = access?.role === "superadmin";
         if (!active) return;
         setIsAdmin(admin);
         if (admin) {
-          const results = await Promise.all([
-            rpc("admin_get_store_portal_customers"), rpc("admin_store_wallet_requests"),
-            rpc("admin_store_reports"), rpc("admin_store_customer_accounts"),
-            rpc("get_store_renewals"), rpc("admin_get_store_portal_audit", { p_limit: 100 }),
-            supabase.from("public_store_catalog").select("*").order("service"),
-            rpc("admin_get_store_inventory_management"),
-          ]);
-          if (results[6].error) throw results[6].error;
+          const sources = {
+            customers: rpc("admin_get_store_portal_customers"),
+            walletRequests: rpc("admin_store_wallet_requests"),
+            reports: rpc("admin_store_reports"),
+            renewals: rpc("get_store_renewals"),
+            audit: rpc("admin_get_store_portal_audit", { p_limit: 100 }),
+            catalog: Promise.resolve(supabase.from("public_store_catalog").select("*").order("service")).then(({ data, error: catalogError }) => {
+              if (catalogError) throw catalogError;
+              return data;
+            }),
+            inventory: rpc("admin_get_store_inventory_management"),
+          };
+          const keys = Object.keys(sources);
+          const results = await Promise.allSettled(Object.values(sources));
           if (!active) return;
-          setAdminData({
-            customers: Array.isArray(results[0]) ? results[0] : [],
-            walletRequests: Array.isArray(results[1]) ? results[1] : [],
-            reports: Array.isArray(results[2]) ? results[2] : [],
-            accounts: Array.isArray(results[3]) ? results[3] : [],
-            renewals: Array.isArray(results[4]) ? results[4] : [],
-            audit: Array.isArray(results[5]) ? results[5] : [],
-            catalog: results[6].data || [],
-            inventory: Array.isArray(results[7]) ? results[7] : [],
+          const data = { ...adminResults }, failures = {};
+          results.forEach((result, index) => {
+            const key = keys[index];
+            if (result.status === "fulfilled" && Array.isArray(result.value)) data[key] = result.value;
+            else failures[key] = true;
           });
-          if (section !== "admin") setSection("admin");
+          setAdminData(data);
+          setAdminFailures(failures);
         } else {
           const results = await Promise.all([
             supabase.from("store_customer_profiles").select("full_name,email,whatsapp,tier").eq("user_id", session.user.id).maybeSingle(),
@@ -132,10 +153,14 @@ export default function Portal() {
           setPurchases(Array.isArray(results[3]) ? results[3] : []);
           setStoreInfo(results[4] || { accounts: [], reports: [] });
           setRenewals(Array.isArray(results[5]) ? results[5] : []);
-          if (section === "admin") setSection("home");
           if (results[1]?.credit_enabled !== true) setPaymentMethod("balance");
         }
-      } catch (loadError) { if (active) setError(loadError.message || "No se pudo cargar el portal."); }
+      } catch (loadError) {
+        if (active) {
+          setIsAdmin(false); setProfile(null); setAdminData(adminResults);
+          setError(loadError.message || "No se pudo cargar el portal.");
+        }
+      }
       finally { if (active) setLoading(false); }
     }
     void load();
@@ -155,8 +180,15 @@ export default function Portal() {
   function refresh() { setRefreshKey((value) => value + 1); }
   function navigate(id) {
     setSection(id); setError(""); setNotice("");
-    window.history.replaceState({}, "", id === "admin" ? "/tienda/admin" : "/tienda");
+    window.history.replaceState({}, "", "/tienda");
     document.querySelector(".portal-sidebar")?.classList.remove("mobile-open");
+  }
+
+  function navigateAdmin(tab) {
+    setAdminTab(tab);
+    window.history.replaceState({}, "", "/tienda/admin" + (tab === "overview" ? "" : "?modulo=" + tab));
+    document.querySelector(".portal-sidebar")?.classList.remove("mobile-open");
+    window.scrollTo(0, 0);
   }
 
   async function submitAuth(event) {
@@ -189,7 +221,7 @@ export default function Portal() {
   }
 
   async function signOut() {
-    await supabase.auth.signOut(); setSession(null); setCart([]); setSection("home");
+    await supabase.auth.signOut(); setSession(null); setCart([]); setSection("home"); setAdminTab("overview");
     window.history.replaceState({}, "", "/tienda");
   }
 
@@ -385,9 +417,9 @@ export default function Portal() {
   }
   if (!session) return <AuthScreen mode={authMode} form={authForm} setForm={setAuthForm} message={authMessage} error={authError} busy={busy === "auth"} configurationMissing={supabasePreviewConfigMissing} onSubmit={submitAuth} onReset={resetPassword} onMode={(mode) => { setAuthMode(mode); setAuthMessage(""); setAuthError(""); }} />;
   if (loading) return <div className="portal-loading"><div className="portal-spinner" /><p>Preparando tu portal…</p></div>;
-  if (error && !profile && !isAdmin) return <main className="portal-login-page"><section className="portal-auth-card"><Brand /><CircleAlert /><h1>No pudimos abrir el portal</h1><p className="portal-feedback error">{error}</p><button className="portal-primary-button" onClick={signOut}>Cerrar sesión</button></section></main>;
+  if (error && !profile && !isAdmin) return <main className="portal-login-page"><section className="portal-auth-card"><Brand /><CircleAlert /><h1>No pudimos abrir el portal</h1><p className="portal-feedback error" role="alert">{error}</p><button className="portal-primary-button" onClick={refresh}>Reintentar</button><button className="portal-secondary-button" onClick={signOut}>Cerrar sesión</button></section></main>;
 
-  const menu = isAdmin ? nav.concat([["admin", "Administración", ShieldCheck]]) : nav;
+  const menu = isAdmin ? adminNav : nav;
   const customerProps = {
     section, navigate, profile, wallet, catalog, purchases, storeInfo, renewals, notifications,
     cart, cartTotal, paymentMethod, setPaymentMethod, busy, supportUrl,
@@ -398,19 +430,23 @@ export default function Portal() {
   const viewingCatalog = !isAdmin && section === "catalog";
   return <main className={viewingCatalog ? "portal-app catalog-open" : "portal-app"}>
     {viewingCatalog ? <CatalogNavigation navigate={navigate} notifications={notifications.count} cartCount={cart.reduce((sum, line) => sum + line.quantity, 0)} supportUrl={supportUrl} /> : <aside className="portal-sidebar">
-      <a className="portal-brand-link" href="/tienda" onClick={(event) => { event.preventDefault(); navigate("home"); }}><Brand /></a>
+      <a className="portal-brand-link" href="/tienda" onClick={(event) => { event.preventDefault(); isAdmin ? navigateAdmin("overview") : navigate("home"); }}><Brand /></a>
       <div className="portal-account-chip"><span className="portal-avatar">{(profile?.full_name || session.user.email || "C").slice(0, 1).toUpperCase()}</span><div><strong>{profile?.full_name || (isAdmin ? "Administración" : session.user.email)}</strong><small>{isAdmin ? "Superadministrador" : profile?.tier === "reseller" ? "Distribuidor" : "Cliente"}</small></div></div>
-      <nav className="portal-nav" aria-label="Navegación del portal">{menu.map(([id, label, Icon]) => <button key={id} className={section === id ? "active" : ""} onClick={() => navigate(id)}><Icon size={17} /><span>{label}</span>{id === "notifications" && notifications.count > 0 && <em>{notifications.count}</em>}</button>)}</nav>
+      <nav className="portal-nav" aria-label={isAdmin ? "Administración de la tienda" : "Navegación del portal"}>{menu.map(([id, label, Icon]) => {
+        const current = (isAdmin ? adminTab : section) === id;
+        return <button key={id} className={current ? "active" : ""} aria-current={current ? "page" : undefined} onClick={() => isAdmin ? navigateAdmin(id) : navigate(id)}><Icon size={17} /><span>{label}</span>{id === "notifications" && notifications.count > 0 && <em>{notifications.count}</em>}</button>;
+      })}</nav>
       <div className="portal-sidebar-footer">{supportUrl ? <a className="portal-support-link" href={supportUrl} target="_blank" rel="noreferrer"><Headphones size={16} />Soporte por WhatsApp</a> : <span className="portal-support-link muted"><Headphones size={16} />Soporte por WhatsApp</span>}<button className="portal-logout" onClick={signOut}><LogOut size={16} />Cerrar sesión</button></div>
     </aside>}
     <div className="portal-main">
-      {!viewingCatalog && <header className="portal-topbar"><div><span className="portal-topbar-kicker">CORPORATIVO DIGITAL</span><strong>Portal de clientes y distribuidores</strong></div><div className="portal-topbar-actions"><button className="portal-icon-button" title="Actualizar" aria-label="Actualizar" onClick={refresh}><RefreshCw size={17} /></button><button className="portal-mobile-menu" aria-label="Mostrar navegación" onClick={() => document.querySelector(".portal-sidebar")?.classList.toggle("mobile-open")}><Menu size={20} /></button><span className="portal-user-email">{session.user.email}</span></div></header>}
+      {!viewingCatalog && <header className="portal-topbar"><div><span className="portal-topbar-kicker">CORPORATIVO DIGITAL</span><strong>{isAdmin ? "Administración de la tienda" : "Portal de clientes y distribuidores"}</strong></div><div className="portal-topbar-actions"><button className="portal-icon-button" title="Actualizar" aria-label="Actualizar" onClick={refresh}><RefreshCw size={17} /></button><button className="portal-mobile-menu" aria-label="Mostrar navegación" onClick={() => document.querySelector(".portal-sidebar")?.classList.toggle("mobile-open")}><Menu size={20} /></button><span className="portal-user-email">{session.user.email}</span></div></header>}
       <div className="portal-content">
         {error && <p className="portal-banner error" role="alert"><CircleAlert size={17} />{error}<button onClick={() => setError("")} aria-label="Cerrar aviso"><X size={15} /></button></p>}
         {notice && <p className="portal-banner success" role="status"><Check size={17} />{notice}<button onClick={() => setNotice("")} aria-label="Cerrar aviso"><X size={15} /></button></p>}
         {isAdmin ? <AdminPanel
+          tab={adminTab} setTab={navigateAdmin} failures={adminFailures} onRetry={refresh}
           busy={busy} customers={adminData.customers} walletRequests={adminData.walletRequests}
-          reports={adminData.reports} accounts={adminData.accounts} renewals={adminData.renewals}
+          reports={adminData.reports} renewals={adminData.renewals}
           audit={adminData.audit} catalog={adminData.catalog} inventory={adminData.inventory} selectedCustomer={selectedCustomer}
           basePriceDrafts={basePriceDrafts} setBasePriceDrafts={setBasePriceDrafts} onSaveBasePrices={setBasePrices}
           customerWallet={customerWallet} customerPrices={customerPrices} priceDrafts={priceDrafts} creditLimitDraft={creditLimitDraft} setCreditLimitDraft={setCreditLimitDraft}
@@ -640,29 +676,33 @@ function ProfilePage(p) {
 }
 
 function AdminPanel(p) {
-  const [tab, setTab] = useState("overview"), [customerSearch, setCustomerSearch] = useState("");
+  const { tab, setTab } = p;
+  const [, label, , description] = adminNav.find(([id]) => id === tab);
+  const unavailable = p.failures[adminSources[tab]];
+  const [customerSearch, setCustomerSearch] = useState("");
   const customers = p.customers.filter((customer) => (customer.full_name + " " + customer.email).toLowerCase().includes(customerSearch.toLowerCase()));
   const pending = p.walletRequests.filter((item) => item.status === "pending").length;
   const openReports = p.reports.filter((item) => item.status !== "resolved").length;
   const openRenewals = p.renewals.filter((item) => item.status === "pending" || item.status === "approved").length;
-  const tabs = [["overview", "Resumen"], ["customers", "Clientes y precios"], ["wallet", "Recargas"], ["reports", "Garantías"], ["renewals", "Renovaciones"], ["inventory", "Disponibilidad"], ["audit", "Auditoría"]];
-  return <div className="portal-admin"><PageHeader eyebrow="CONTROL DEL PORTAL" title="Administración" description="Gestiona clientes, recargas, precios personalizados, garantías y renovaciones." action={<a className="portal-secondary-button" href="/tienda/catalogo" target="_blank" rel="noreferrer"><ShoppingBag size={16} />Abrir catálogo de productos</a>} />
-    <div className="portal-admin-stats"><Stat icon={UserRound} label="Clientes registrados" value={String(p.customers.length)} foot="Cuentas de cliente y distribuidor" /><Stat icon={WalletCards} label="Recargas por revisar" value={String(pending)} foot="Requieren comprobación manual" /><Stat icon={LifeBuoy} label="Garantías abiertas" value={String(openReports)} foot="Reportes pendientes de atención" /><Stat icon={RefreshCw} label="Renovaciones abiertas" value={String(openRenewals)} foot="Solicitudes en seguimiento" /></div>
-    <div className="portal-admin-tabs" role="tablist" aria-label="Secciones de administración">{tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>)}</div>
-    {tab === "overview" && <div className="portal-admin-overview"><section className="portal-panel"><header><div><span className="portal-eyebrow">PRÓXIMAS ACCIONES</span><h2>Actividad que requiere atención</h2></div></header><div className="portal-admin-action-grid"><button onClick={() => setTab("wallet")}><span className="portal-admin-action-icon"><WalletCards size={18} /></span><strong>{pending} recargas pendientes</strong><small>Verifica cada transferencia antes de acreditar.</small><ChevronRight size={16} /></button><button onClick={() => setTab("reports")}><span className="portal-admin-action-icon"><LifeBuoy size={18} /></span><strong>{openReports} garantías abiertas</strong><small>Responde o actualiza cada reporte.</small><ChevronRight size={16} /></button><button onClick={() => setTab("renewals")}><span className="portal-admin-action-icon"><RefreshCw size={18} /></span><strong>{openRenewals} renovaciones abiertas</strong><small>Revisa vigencia y deja seguimiento.</small><ChevronRight size={16} /></button></div></section>
-      <section className="portal-panel"><header><div><span className="portal-eyebrow">ÚLTIMOS CAMBIOS</span><h2>Auditoría del portal</h2></div><button className="portal-link-button" onClick={() => setTab("audit")}>Ver todos <ArrowRight size={14} /></button></header>{p.audit.length ? <div className="portal-list">{p.audit.slice(0, 6).map((entry) => <div className="portal-list-row" key={entry.id}><span className="portal-list-icon"><Activity size={17} /></span><div className="portal-list-copy"><strong>{auditLabel(entry.action)}</strong><small>{entry.customer_name || "Sistema"} · {date(entry.created_at)}</small></div></div>)}</div> : <Empty text="Los cambios administrativos aparecerán aquí." />}</section>
+  const statValue = (key, count) => p.failures[key] ? "—" : String(count);
+  return <div className="portal-admin"><PageHeader eyebrow="ADMINISTRACIÓN DE LA TIENDA" title={label} description={description} action={<a className="portal-secondary-button" href="/tienda/catalogo" target="_blank" rel="noreferrer"><ShoppingBag size={16} />Abrir catálogo</a>} />
+    {tab === "overview" && <div className="portal-admin-stats"><Stat icon={UserRound} label="Clientes registrados" value={statValue("customers", p.customers.length)} foot="Cuentas de cliente y distribuidor" /><Stat icon={WalletCards} label="Recargas por revisar" value={statValue("walletRequests", pending)} foot="Requieren comprobación manual" /><Stat icon={LifeBuoy} label="Garantías abiertas" value={statValue("reports", openReports)} foot="Reportes pendientes de atención" /><Stat icon={RefreshCw} label="Renovaciones abiertas" value={statValue("renewals", openRenewals)} foot="Solicitudes en seguimiento" /></div>}
+    {tab === "overview" && Object.values(p.failures).some(Boolean) && <AdminLoadError onRetry={p.onRetry} text="Algunas secciones no se pudieron cargar. Las demás siguen disponibles." />}
+    {unavailable && <AdminLoadError onRetry={p.onRetry} text={"No se pudo cargar " + label.toLocaleLowerCase("es-MX") + "."} />}
+    {tab === "overview" && <div className="portal-admin-overview"><section className="portal-panel"><header><div><span className="portal-eyebrow">PRÓXIMAS ACCIONES</span><h2>Actividad que requiere atención</h2></div></header><div className="portal-admin-action-grid"><button onClick={() => setTab("wallet")}><span className="portal-admin-action-icon"><WalletCards size={18} /></span><strong>{statValue("walletRequests", pending)} recargas pendientes</strong><small>Verifica cada transferencia antes de acreditar.</small><ChevronRight size={16} /></button><button onClick={() => setTab("reports")}><span className="portal-admin-action-icon"><LifeBuoy size={18} /></span><strong>{statValue("reports", openReports)} garantías abiertas</strong><small>Responde o actualiza cada reporte.</small><ChevronRight size={16} /></button><button onClick={() => setTab("renewals")}><span className="portal-admin-action-icon"><RefreshCw size={18} /></span><strong>{statValue("renewals", openRenewals)} renovaciones abiertas</strong><small>Revisa vigencia y deja seguimiento.</small><ChevronRight size={16} /></button></div></section>
+      <section className="portal-panel"><header><div><span className="portal-eyebrow">ÚLTIMOS CAMBIOS</span><h2>Auditoría del portal</h2></div><button className="portal-link-button" onClick={() => setTab("audit")}>Ver todos <ArrowRight size={14} /></button></header>{p.failures.audit ? <Empty text="No se pudo cargar la actividad reciente." /> : p.audit.length ? <div className="portal-list">{p.audit.slice(0, 6).map((entry) => <div className="portal-list-row" key={entry.id}><span className="portal-list-icon"><Activity size={17} /></span><div className="portal-list-copy"><strong>{auditLabel(entry.action)}</strong><small>{entry.customer_name || "Sistema"} · {date(entry.created_at)}</small></div></div>)}</div> : <Empty text="Los cambios administrativos aparecerán aquí." />}</section>
     </div>}
-    {tab === "customers" && <div className="portal-admin-customers-layout"><section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">CUENTAS</span><h2>Clientes y distribuidores</h2></div><span className="portal-muted">{p.customers.length}</span></header><label className="portal-search"><Search size={16} /><input value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} placeholder="Buscar nombre o correo" /></label>
+    {tab === "customers" && !unavailable && <div className="portal-admin-customers-layout"><section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">CUENTAS</span><h2>Clientes y distribuidores</h2></div><span className="portal-muted">{p.customers.length}</span></header><label className="portal-search"><Search size={16} /><input value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} placeholder="Buscar nombre o correo" /></label>
       {customers.length ? <div className="portal-table-wrap"><table><thead><tr><th>Cliente</th><th>Nivel</th><th>Saldo</th><th>Compras</th><th>Acciones</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer.user_id}><td><strong>{customer.full_name}</strong><small>{customer.email}{customer.email_confirmed ? " · confirmado" : " · pendiente de confirmar"}</small></td><td><select value={customer.tier} disabled={p.busy === "tier:" + customer.user_id} onChange={(e) => p.onTier(customer, e.target.value)}><option value="consumer">Cliente</option><option value="reseller">Distribuidor</option></select></td><td>{cash(customer.balance)}</td><td>{customer.purchase_count || 0} · {cash(customer.sales_total)}</td><td><div className="portal-table-actions"><button className="portal-text-button" onClick={() => p.onSelectCustomer(customer)}>Cuenta / precios</button></div></td></tr>)}</tbody></table></div> : <Empty text="No encontramos clientes con esos datos." />}</section>
-      {p.selectedCustomer && <CustomerAdmin customer={p.selectedCustomer} wallet={p.customerWallet} prices={p.customerPrices} drafts={p.priceDrafts} catalog={p.catalog} busy={p.busy} setDrafts={p.setPriceDrafts} onPrice={p.onPrice} onCredit={p.onCreditException} onGendersonLink={p.onGendersonLink} creditLimitDraft={p.creditLimitDraft} setCreditLimitDraft={p.setCreditLimitDraft} onCreditLimit={p.onCreditLimit} />}
+      {p.selectedCustomer && <CustomerAdmin customer={p.selectedCustomer} wallet={p.customerWallet} prices={p.customerPrices} drafts={p.priceDrafts} catalog={p.catalog} catalogUnavailable={p.failures.catalog} onRetry={p.onRetry} busy={p.busy} setDrafts={p.setPriceDrafts} onPrice={p.onPrice} onCredit={p.onCreditException} onGendersonLink={p.onGendersonLink} creditLimitDraft={p.creditLimitDraft} setCreditLimitDraft={p.setCreditLimitDraft} onCreditLimit={p.onCreditLimit} />}
     </div>}
-    {tab === "wallet" && <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">REVISIÓN MANUAL</span><h2>Solicitudes de recarga</h2></div><span className="portal-muted">{pending} pendientes</span></header>{p.walletRequests.length ? <div className="portal-list">{p.walletRequests.map((request) => {
+    {tab === "wallet" && !unavailable && <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">REVISIÓN MANUAL</span><h2>Solicitudes de recarga</h2></div><span className="portal-muted">{pending} pendientes</span></header>{p.walletRequests.length ? <div className="portal-list">{p.walletRequests.map((request) => {
       const customer = p.customers.find((item) => item.user_id === request.customer_user_id), credit = request.kind === "credit";
       return <article className="portal-wallet-request" key={request.id}><div className="portal-wallet-request-main"><span className="portal-list-icon"><WalletCards size={17} /></span><div><strong>{cash(request.amount)} · {credit ? "Solicitud de crédito" : "Solicitud de recarga"}</strong><small>{customer?.full_name || "Cliente"} · {customer?.email || ""}</small><small>{request.notes || "Sin nota"} · {date(request.created_at)}</small></div><span className="portal-status pending">Pendiente</span></div><div className="portal-wallet-request-actions">{credit ? <p className="portal-admin-warning"><CircleAlert size={15} />El portal no extiende crédito; solo aplica la excepción verificada de Genderson.</p> : <><label>Referencia comprobada<input value={p.referenceDrafts[request.id] || ""} onChange={(e) => p.setReferenceDrafts((state) => Object.assign({}, state, { [request.id]: e.target.value }))} placeholder="Clave de rastreo bancaria" /></label><button className="portal-primary-button compact" disabled={p.busy === "wallet:" + request.id} onClick={() => p.onResolveWallet(request, true)}>Acreditar saldo</button></>}<button className="portal-text-button danger" disabled={p.busy === "wallet:" + request.id} onClick={() => p.onResolveWallet(request, false)}>Rechazar solicitud</button></div></article>;
-    })}</div> : <Empty text="No hay solicitudes por revisar." />}</section>}
-    {tab === "reports" && <section className="portal-panel"><header><div><span className="portal-eyebrow">GARANTÍAS</span><h2>Reportes de clientes</h2></div><span className="portal-muted">{p.reports.length} registros</span></header>{p.reports.length ? <div className="portal-admin-cards">{p.reports.map((report) => <article className="portal-admin-card" key={report.id}><div className="portal-admin-card-head"><span className="portal-list-icon"><LifeBuoy size={17} /></span><span className={"portal-status " + report.status}>{report.status === "resolved" ? "Resuelto" : report.status === "in_progress" ? "En atención" : "Abierto"}</span></div><h3>{report.customer_name} · {report.service}</h3><p>{reportNames[report.problem] || report.problem}</p><small>{report.details || "Sin detalles"} · {date(report.created_at)}</small><textarea rows="3" value={p.responseDrafts[report.id] ?? report.response ?? ""} onChange={(e) => p.setResponseDrafts((state) => Object.assign({}, state, { [report.id]: e.target.value }))} placeholder="Respuesta para el cliente" /><div className="portal-admin-card-actions"><button className="portal-secondary-button small" disabled={p.busy === "report:" + report.id} onClick={() => p.onReport(report, "in_progress")}>En atención</button><button className="portal-primary-button compact" disabled={p.busy === "report:" + report.id} onClick={() => p.onReport(report, "resolved")}>Resolver</button></div></article>)}</div> : <Empty text="No hay reportes de garantía." />}</section>}
-    {tab === "renewals" && <section className="portal-panel"><header><div><span className="portal-eyebrow">RENOVACIONES</span><h2>Solicitudes de renovación</h2></div><span className="portal-muted">{openRenewals} abiertas</span></header>{p.renewals.length ? <div className="portal-admin-cards">{p.renewals.map((item) => <article className="portal-admin-card" key={item.id}><div className="portal-admin-card-head"><span className="portal-list-icon"><RefreshCw size={17} /></span><span className={"portal-status " + item.status}>{renewalNames[item.status] || item.status}</span></div><h3>{item.customer_name} · {item.service}</h3><p>{item.profile_name} · Vence {date(item.expires_on)}</p><small>{item.notes || "Sin nota"} · {date(item.created_at)}</small><textarea rows="3" value={p.responseDrafts[item.id] ?? item.response ?? ""} onChange={(e) => p.setResponseDrafts((state) => Object.assign({}, state, { [item.id]: e.target.value }))} placeholder="Respuesta o seguimiento" /><div className="portal-admin-card-actions">{item.status === "pending" && <button className="portal-secondary-button small" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "approved")}>Tomar solicitud</button>}{item.status !== "completed" && item.status !== "rejected" && <><button className="portal-text-button danger" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "rejected")}>Rechazar</button><button className="portal-primary-button compact" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "completed")}>Marcar atendida</button></>}</div></article>)}</div> : <Empty text="No hay solicitudes de renovación." />}</section>}
-    {tab === "inventory" && <section className="portal-panel"><header><div><span className="portal-eyebrow">DISTRIBUCIÓN AUTORIZADA</span><h2>Publicación y disponibilidad</h2><p>Publica perfiles y cuentas completas libres del inventario. Configura precios aquí; una opción sin precio no se puede comprar.</p></div></header>{p.inventory.length ? <div className="portal-inventory-grid">{p.inventory.map((item) => {
+    })}</div> : <div><Empty text="No hay recargas pendientes. Cuando un cliente solicite saldo, podrás revisar su referencia aquí." /><button className="portal-link-button" onClick={() => setTab("audit")}>Ver historial de actividad <ArrowRight size={14} /></button></div>}</section>}
+    {tab === "reports" && !unavailable && <section className="portal-panel"><header><div><span className="portal-eyebrow">GARANTÍAS</span><h2>Reportes de clientes</h2></div><span className="portal-muted">{p.reports.length} registros</span></header>{p.reports.length ? <div className="portal-admin-cards">{p.reports.map((report) => <article className="portal-admin-card" key={report.id}><div className="portal-admin-card-head"><span className="portal-list-icon"><LifeBuoy size={17} /></span><span className={"portal-status " + report.status}>{report.status === "resolved" ? "Resuelto" : report.status === "in_progress" ? "En atención" : "Abierto"}</span></div><h3>{report.customer_name} · {report.service}</h3><p>{reportNames[report.problem] || report.problem}</p><small>{report.details || "Sin detalles"} · {date(report.created_at)}</small><textarea rows="3" value={p.responseDrafts[report.id] ?? report.response ?? ""} onChange={(e) => p.setResponseDrafts((state) => Object.assign({}, state, { [report.id]: e.target.value }))} placeholder="Respuesta para el cliente" /><div className="portal-admin-card-actions"><button className="portal-secondary-button small" disabled={p.busy === "report:" + report.id} onClick={() => p.onReport(report, "in_progress")}>En atención</button><button className="portal-primary-button compact" disabled={p.busy === "report:" + report.id} onClick={() => p.onReport(report, "resolved")}>Resolver</button></div></article>)}</div> : <Empty text="Todavía no hay reportes de garantía enviados desde la tienda." />}</section>}
+    {tab === "renewals" && !unavailable && <section className="portal-panel"><header><div><span className="portal-eyebrow">RENOVACIONES</span><h2>Solicitudes de renovación</h2></div><span className="portal-muted">{openRenewals} abiertas</span></header>{p.renewals.length ? <div className="portal-admin-cards">{p.renewals.map((item) => <article className="portal-admin-card" key={item.id}><div className="portal-admin-card-head"><span className="portal-list-icon"><RefreshCw size={17} /></span><span className={"portal-status " + item.status}>{renewalNames[item.status] || item.status}</span></div><h3>{item.customer_name} · {item.service}</h3><p>{item.profile_name} · Vence {date(item.expires_on)}</p><small>{item.notes || "Sin nota"} · {date(item.created_at)}</small><textarea rows="3" value={p.responseDrafts[item.id] ?? item.response ?? ""} onChange={(e) => p.setResponseDrafts((state) => Object.assign({}, state, { [item.id]: e.target.value }))} placeholder="Respuesta o seguimiento" /><div className="portal-admin-card-actions">{item.status === "pending" && <button className="portal-secondary-button small" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "approved")}>Tomar solicitud</button>}{item.status !== "completed" && item.status !== "rejected" && <><button className="portal-text-button danger" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "rejected")}>Rechazar</button><button className="portal-primary-button compact" disabled={p.busy === "renewal:" + item.id} onClick={() => p.onRenewal(item, "completed")}>Marcar atendida</button></>}</div></article>)}</div> : <Empty text="Todavía no hay solicitudes de renovación enviadas desde la tienda." />}</section>}
+    {tab === "inventory" && !unavailable && <section className="portal-panel"><header><div><span className="portal-eyebrow">DISTRIBUCIÓN AUTORIZADA</span><h2>Publicación y disponibilidad</h2><p>Publica perfiles y cuentas completas libres del inventario. Configura precios aquí; una opción sin precio no se puede comprar.</p></div></header>{p.inventory.length ? <div className="portal-inventory-grid">{p.inventory.map((item) => {
       const priceInputs = [
         ["public_profile", "Perfil · Cliente", item.public_profile_price, item.public_profile_price_mixed],
         ["reseller_profile", "Perfil · Distribuidor", item.reseller_profile_price, item.reseller_profile_price_mixed],
@@ -682,15 +722,22 @@ function AdminPanel(p) {
         <div className="portal-inventory-actions"><button className="portal-secondary-button small" disabled={p.busy === "base-price:" + item.service || !Object.values(drafts).some((value) => String(value).trim() !== "")} onClick={() => p.onSaveBasePrices(item.service)}>{p.busy === "base-price:" + item.service ? "Guardando…" : "Guardar precios"}</button><button className="portal-secondary-button small" disabled={p.busy === "publish:" + item.service || Number(item.published_accounts || 0) === 0} onClick={() => p.onPublish(item.service, false)}>Pausar publicación</button><button className="portal-primary-button compact" disabled={p.busy === "publish:" + item.service || unpublishedStock === 0} onClick={() => p.onPublish(item.service, true)}>Publicar disponibles</button></div>
       </article>;
     })}</div> : <Empty text="No hay cuentas en el inventario de esta administración. Agrega cuentas y guarda sus accesos para publicarlas." />}</section>}
-    {tab === "audit" && <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">TRAZABILIDAD</span><h2>Auditoría administrativa</h2></div><span className="portal-muted">{p.audit.length} eventos recientes</span></header>{p.audit.length ? <div className="portal-table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Cliente</th><th>Detalle</th></tr></thead><tbody>{p.audit.map((entry) => <tr key={entry.id}><td>{date(entry.created_at)}</td><td>{auditLabel(entry.action)}</td><td>{entry.customer_name || "—"}</td><td><code>{JSON.stringify(entry.details || {})}</code></td></tr>)}</tbody></table></div> : <Empty text="Aún no hay cambios administrativos registrados." />}</section>}
+    {tab === "audit" && !unavailable && <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">TRAZABILIDAD</span><h2>Auditoría administrativa</h2></div><span className="portal-muted">{p.audit.length} eventos recientes</span></header>{p.audit.length ? <div className="portal-table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Cliente</th><th>Detalle</th></tr></thead><tbody>{p.audit.map((entry) => <tr key={entry.id}><td>{date(entry.created_at)}</td><td>{auditLabel(entry.action)}</td><td>{entry.customer_name || "—"}</td><td><code>{JSON.stringify(entry.details || {})}</code></td></tr>)}</tbody></table></div> : <Empty text="Aún no hay cambios administrativos registrados." />}</section>}
   </div>;
+}
+
+function AdminLoadError({ text, onRetry }) {
+  return <section className="portal-panel">
+    <p className="portal-banner error" role="alert"><CircleAlert size={17} />{text}</p>
+    <button className="portal-secondary-button small" onClick={onRetry}><RefreshCw size={15} />Reintentar</button>
+  </section>;
 }
 
 function CustomerAdmin(p) {
   return <section className="portal-panel portal-customer-detail"><header><div><span className="portal-eyebrow">CLIENTE SELECCIONADO</span><h2>{p.customer.full_name}</h2><p>{p.customer.email}</p></div><span className={"portal-tier-badge " + (p.customer.tier === "reseller" ? "reseller" : "")}>{p.customer.tier === "reseller" ? "Distribuidor" : "Cliente"}</span></header>
     <div className="portal-mini-stats"><div><small>Saldo</small><strong>{cash(p.wallet?.balance ?? p.customer.balance)}</strong></div><div><small>Compras</small><strong>{p.customer.purchase_count || 0}</strong></div><div><small>Total vendido</small><strong>{cash(p.customer.sales_total)}</strong></div></div>
     {p.customer.full_name?.trim().toLowerCase() === "genderson" && <div className="portal-credit-exception"><span><BadgeCheck size={17} />Acuerdo especial de Genderson</span>{!p.customer.genderson_verified ? <><p>Primero vincula esta cuenta con el registro interno existente y verifica la identidad de Genderson.</p><button className="portal-secondary-button small" disabled={p.busy === "genderson-link:" + p.customer.user_id} onClick={() => p.onGendersonLink(p.customer)}>{p.busy === "genderson-link:" + p.customer.user_id ? "Verificando…" : "Vincular perfil interno"}</button></> : <><p>El perfil está vinculado al registro interno de Genderson. El crédito requiere autorización y un límite administrado.</p><button className="portal-secondary-button small" disabled={p.busy === "credit:" + p.customer.user_id} onClick={() => p.onCredit(p.customer, !p.customer.credit_exception)}>{p.customer.credit_exception ? "Desactivar excepción" : "Conservar acuerdo especial"}</button>{p.customer.credit_exception && <><small>Límite: {cash(p.customer.credit_limit)} · usado: {cash(p.customer.credit_used)}</small><label className="portal-credit-limit">Límite acordado en MXN<input type="number" min="0" max="999999999999.99" step="0.01" value={p.creditLimitDraft} onChange={(event) => p.setCreditLimitDraft(event.target.value)} /></label><button className="portal-secondary-button small" disabled={p.busy === "credit-limit:" + p.customer.user_id} onClick={() => p.onCreditLimit(p.customer)}>{p.busy === "credit-limit:" + p.customer.user_id ? "Guardando…" : "Guardar límite"}</button></>}</>}</div>}
-    <div className="portal-custom-prices"><div><span className="portal-eyebrow">PRECIOS POR CLIENTE</span><p>Un precio vacío conserva el precio del nivel asignado.</p></div>{p.catalog.length ? p.catalog.map((item) => <div className="portal-custom-price-row" key={item.service}><strong>{item.store_title || item.service}</strong><span>{item.service}</span>{["profile", "full_account"].map((delivery) => {
+    <div className="portal-custom-prices"><div><span className="portal-eyebrow">PRECIOS POR CLIENTE</span><p>Un precio vacío conserva el precio del nivel asignado.</p></div>{p.catalogUnavailable ? <AdminLoadError onRetry={p.onRetry} text="No se pudo cargar el catálogo para editar precios personalizados." /> : p.catalog.length ? p.catalog.map((item) => <div className="portal-custom-price-row" key={item.service}><strong>{item.store_title || item.service}</strong><span>{item.service}</span>{["profile", "full_account"].map((delivery) => {
       const current = p.prices.find((x) => x.service === item.service && x.delivery_type === delivery);
       const key = p.customer.user_id + ":" + item.service + ":" + delivery;
       const base = delivery === "profile" ? item.profile_price : item.account_price;
