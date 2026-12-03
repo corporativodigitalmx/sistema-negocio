@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Boxes, Check, CircleDollarS
 import { Link } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
 import SalesCheckout from "./SalesCheckout";
+import NetflixManualShare from "./NetflixManualShare";
 import "./Operational.css";
 
 const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
@@ -346,6 +347,14 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
       setSaving(false);
     }
   }
+  async function onManualSharedSale(item) {
+    setDelivery({ deliveries:[item], total_amount:item.amount });
+    setCopyNotice("");
+    setAvailabilityVersion(version=>version+1);
+    await refresh();
+    setNotice("La venta quedó registrada: sexta entrega manual de Netflix.");
+    requestAnimationFrame(()=>receiptHeading.current?.focus());
+  }
   return <ModuleShell eyebrow="ASIGNACIONES E INGRESOS" title="Ventas" subtitle="Registra perfiles y cuentas completas para un cliente en una sola operación." icon={<ArrowUpRight/>}>
     <div className="op-stats"><Metric icon={<ArrowUpRight/>} label="Entregas registradas" value={rows.length}/><Metric icon={<CircleDollarSign/>} label="Importe no cancelado" value={money(total)} tone="green"/><Metric icon={<Clock3/>} label="Pendientes de cobro" value={rows.filter(r=>r.status==="pending").length} tone="amber"/></div>
     {notice&&<p className={`op-notice ${(notice.includes("La venta quedó registrada") || notice === "Venta eliminada del registro activo.")?"":"error"}`}>{notice}</p>}
@@ -371,7 +380,9 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
     saving={saving} issue={checkoutIssue} quantity={quantity} total={checkoutTotal} remaining={Math.max(0,MAX_SALE_ITEMS-quantity)}
     maxLines={MAX_SALE_LINES} onAdd={addLine} canAdd={canAddLine} onChange={changeLine} onRemove={removeLine} onSplit={splitLine}
     view={checkoutView} onView={setCheckoutView} availabilityVersion={availabilityVersion}/>}
-    {delivery&&<section className="sales-delivery-card"><header><div><span className="op-status active">Venta registrada</span><h2 ref={receiptHeading} tabIndex={-1}>Accesos para {delivery.deliveries[0].client_name}</h2><p>{delivery.deliveries.length} entrega(s) · {money(delivery.total_amount)}</p></div></header><pre>{accessMessage}</pre>{copyNotice&&<small>{copyNotice}</small>}<div className="sales-delivery-actions"><button type="button" className="op-button" onClick={copyAccess}><Copy size={16}/> Copiar accesos</button>{whatsappLink?<a className="op-button secondary" href={whatsappLink} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Enviar por WhatsApp</a>:<small>Agrega un teléfono de WhatsApp para abrir el mensaje al cliente.</small>}</div><small>WhatsApp abrirá un solo mensaje con todos los accesos para que lo revises y lo envíes.</small></section>}
+    {canEdit&&<NetflixManualShare key={selectedClient?.id||"no-client"} client={clientMode==="existing"?selectedClient:null}
+      disabled={saving} onSaved={onManualSharedSale} suggestedPrice={prices.get("netflix")?.profile||""}/>}
+    {delivery&&<section className="sales-delivery-card"><header><div><span className="op-status active">Venta registrada</span><h2 ref={receiptHeading} tabIndex={-1}>Accesos para {delivery.deliveries[0].client_name}</h2><p>{delivery.deliveries.length} entrega(s) · {money(delivery.total_amount)}</p>{delivery.deliveries.some(item=>item.is_manual_shared_profile)&&<small>Registro interno: perfil compartido.</small>}</div></header><pre>{accessMessage}</pre>{copyNotice&&<small>{copyNotice}</small>}<div className="sales-delivery-actions"><button type="button" className="op-button" onClick={copyAccess}><Copy size={16}/> Copiar accesos</button>{whatsappLink?<a className="op-button secondary" href={whatsappLink} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Enviar por WhatsApp</a>:<small>Agrega un teléfono de WhatsApp para abrir el mensaje al cliente.</small>}</div><small>WhatsApp abrirá un solo mensaje con todos los accesos para que lo revises y lo envíes.</small></section>}
     {cancelTarget && <section className="op-form" role="alertdialog" aria-labelledby="cancel-sale-title" ref={focusCancelSection} tabIndex={-1}>
       <h2 id="cancel-sale-title">¿Eliminar esta venta?</h2>
       <p>{cancelTarget.client_name} · {cancelTarget.service} · {money(cancelTarget.amount)} · {new Date(cancelTarget.sale_date + "T12:00:00").toLocaleDateString("es-MX")}</p>
@@ -383,7 +394,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
       </div>
     </section>}
     <label><input type="checkbox" checked={showCancelled} onChange={event => setShowCancelled(event.target.checked)} /> Mostrar ventas canceladas</label>
-    <DataTable title="Registro de entregas y ventas" search={query} setSearch={setQuery} loading={loading} empty={historyTerm ? "No hay ventas que coincidan con tu búsqueda." : "No hay ventas para mostrar."} hasRows={visible.length > 0}><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Cuenta / perfil</th><th>Importe</th><th>Cobro</th><th>Disponibilidad</th>{canEdit && <th>Acciones</th>}</tr></thead><tbody>{visible.map(r=><tr key={r.id}><td>{new Date(`${r.sale_date}T12:00:00`).toLocaleDateString("es-MX")}</td><td><strong>{r.client_name}</strong></td><td>{r.service}<small>{r.delivery_type==="full_account"?"Cuenta completa":r.profile_name||"Entrega"}</small></td><td>{money(r.amount)}</td><td><Status value={r.status}/></td><td>{r.status === "cancelled" || !r.inventory_account_id ? "—" : r.delivery_type === "full_account" ? "Ocupada" : "Perfil asignado"}</td>
+    <DataTable title="Registro de entregas y ventas" search={query} setSearch={setQuery} loading={loading} empty={historyTerm ? "No hay ventas que coincidan con tu búsqueda." : "No hay ventas para mostrar."} hasRows={visible.length > 0}><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Cuenta / perfil</th><th>Importe</th><th>Cobro</th><th>Disponibilidad</th>{canEdit && <th>Acciones</th>}</tr></thead><tbody>{visible.map(r=><tr key={r.id}><td>{new Date(`${r.sale_date}T12:00:00`).toLocaleDateString("es-MX")}</td><td><strong>{r.client_name}</strong></td><td>{r.service}<small>{r.delivery_type==="full_account"?"Cuenta completa":r.profile_name||"Entrega"}</small></td><td>{money(r.amount)}</td><td><Status value={r.status}/></td><td>{r.status === "cancelled" || !r.inventory_account_id ? "—" : r.delivery_type === "full_account" ? "Ocupada" : r.is_manual_shared_profile ? "Perfil compartido · manual" : "Perfil asignado"}</td>
       {canEdit && <td>{r.status !== "cancelled" && r.user_id === userId && (r.procedure_order_id ?
         <Link to="/clientes">Ver trámite en Clientes</Link> :
         <button type="button" className="op-text-button" disabled={Boolean(cancelTarget)} onClick={() => { setCancelError(""); setCancelTarget(r); }}>Eliminar venta</button>)}</td>}
