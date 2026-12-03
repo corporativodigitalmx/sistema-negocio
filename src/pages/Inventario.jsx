@@ -9,7 +9,7 @@ const TABLE = "inventario_cuentas";
 const PAGE_SIZE = 20;
 const EXPORT_PAGE_SIZE = 500;
 const INVENTORY_COLUMNS = "id,user_id,created_at,service,account_label,provider,purchase_date,duration,unit,customers,cost,notes,profile_capacity,inventory_operational_status,store_published,store_title,store_description,store_public_profile_price,store_public_account_price,store_reseller_profile_price,store_reseller_account_price";
-const SERVICES = ["Netflix", "Prime Video", "Disney+", "ViX", "Spotify", "Max", "Crunchyroll", "Otro"];
+const SERVICES = ["Netflix", "Prime Video", "Disney+", "ViX", "Spotify", "Max", "Paramount+", "Crunchyroll", "Otro"];
 const UNITS = { days: "días", months: "meses", years: "años" };
 
 const inventoryDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year:"numeric", month:"2-digit", day:"2-digit" });
@@ -785,7 +785,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
       <section className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-form-title">
         <header className="modal-heading"><div><p className="inventory-eyebrow">{editingId ? "ACTUALIZAR REGISTRO" : "NUEVO REGISTRO"}</p><h2 id="inventory-form-title">{editingId ? "Editar cuenta" : "Agregar cuenta"}</h2></div><button type="button" className="modal-close" aria-label="Cerrar" onClick={closeForm}><X size={20} /></button></header>
         <form className="inventory-form" onSubmit={save}>
-          <label>Servicio<select name="service" value={form.service} onChange={changeForm}>{SERVICES.map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label>Servicio<select name="service" value={form.service} onChange={changeForm}>{editingId && form.service && !SERVICES.includes(form.service) && <option value={form.service}>{form.service}</option>}{SERVICES.map((item) => <option key={item}>{item}</option>)}</select></label>
           <label className="span-two">Identificador generado automáticamente<input name="accountLabel" value={form.accountLabel} readOnly aria-readonly="true" /></label>
           <div className="inventory-access-fields span-two"><strong>Accesos de la cuenta</strong><p>El correo y la contraseña se guardan aparte del inventario y no aparecen en el catálogo público.</p><label>Correo electrónico<input name="accessUsername" type="email" value={form.accessUsername} onChange={changeForm} autoComplete="off" maxLength={254} placeholder="correo@ejemplo.com" required /></label><label>Contraseña<input name="accessPassword" type="password" value={form.accessPassword} onChange={changeForm} autoComplete="new-password" maxLength={500} placeholder={editingId ? "Contraseña guardada o escribe una nueva" : "Contraseña de la cuenta"} required /></label></div>
           <label>Proveedor<input name="provider" list="inventory-provider-options" value={form.provider} onChange={changeForm} placeholder="Nombre del proveedor" maxLength={100} required /><datalist id="inventory-provider-options">{supplierSuggestions.map((supplier)=><option key={supplier.name} value={supplier.name}/>)}</datalist></label>
