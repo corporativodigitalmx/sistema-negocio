@@ -218,9 +218,6 @@
 .portal-dialog-copy { color: #8ea2ba; font-size: 11px; line-height: 1.6; }
 
 .portal-admin-stats { margin-bottom: 17px; }
-.portal-admin-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 4px; margin-bottom: 16px; border: 1px solid var(--portal-line); border-radius: 11px; background: rgba(255, 255, 255, .02); }
-.portal-admin-tabs button { min-height: 32px; padding: 0 11px; border: 0; border-radius: 8px; color: #8196af; background: transparent; font-size: 9px; white-space: nowrap; }
-.portal-admin-tabs button.active { color: #d8fff7; background: rgba(97, 214, 194, .12); }
 .portal-admin-overview { display: grid; gap: 0; }
 .portal-admin-action-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .portal-admin-action-grid button { position: relative; display: grid; grid-template-columns: 34px 1fr 15px; align-items: center; gap: 8px; padding: 13px; border: 1px solid var(--portal-line); border-radius: 11px; color: #dce8f5; background: rgba(255, 255, 255, .02); text-align: left; }
@@ -229,7 +226,8 @@
 .portal-admin-action-grid button > small { color: #7f93ac; font-size: 8px; line-height: 1.45; }
 .portal-admin-action-grid button > svg { grid-column: 3; grid-row: 1 / 3; color: #6fcfbd; }
 .portal-admin-action-icon { width: 32px; height: 32px; display: grid; grid-row: 1 / 3; place-items: center; border-radius: 10px; color: #7ddccc; background: rgba(97, 214, 194, .1); }
-.portal-admin-customers-layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(320px, .9fr); align-items: start; gap: 15px; }
+.portal-admin-customers-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 15px; }
+.portal-admin-customers-layout:has(.portal-customer-detail) { grid-template-columns: minmax(0, 1.1fr) minmax(320px, .9fr); }
 .portal-search { display: flex; align-items: center; gap: 8px; max-width: 350px; margin: 0 0 10px; color: #7188a3; }
 .portal-search input { min-height: 33px; }
 .portal-table-actions { display: flex; gap: 8px; }
@@ -304,7 +302,7 @@
 
 @media (max-width: 1120px) {
   .portal-product-grid, .portal-purchase-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .portal-admin-customers-layout { grid-template-columns: minmax(0, 1fr); }
+  .portal-admin-customers-layout:has(.portal-customer-detail) { grid-template-columns: minmax(0, 1fr); }
   .portal-customer-detail { max-height: none; }
 }
 @media (max-width: 820px) {
