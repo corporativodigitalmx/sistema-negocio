@@ -1,93 +1,174 @@
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, RefreshCw, Users, CreditCard, Boxes, CircleDollarSign, CalendarDays } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, Boxes, CircleAlert, CreditCard, RefreshCw, ShoppingBag, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
+import { accountExpiry, dashboardPeriods, isStoreSale, shiftDay, summarizePerformance } from "../lib/dashboardPerformance";
 import "./Operational.css";
+import "./Dashboard.css";
 
-const money = (n) => new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(n || 0));
-const formatDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-const dateOnly = (offset = 0, base = new Date()) => { const date = new Date(base); date.setDate(date.getDate() + offset); return formatDate(date); };
-const readableDate = (date) => new Date(`${date}T12:00:00`).toLocaleDateString("es-MX", { day: "numeric", month: "short" });
-const sumSales = (sales, start, end) => sales.filter(sale => sale.sale_date >= start && sale.sale_date <= end && sale.status !== "cancelled").reduce((total, sale) => total + Number(sale.amount || 0), 0);
-const accountCostsForSales = (sales, accountsById) => {
-  const allocations = sales.map(sale => {
-    const account = sale.inventory_account_id ? accountsById.get(sale.inventory_account_id) : null;
-    const deliveryType = sale.delivery_type || (String(sale.profile_name || "").trim().toLocaleLowerCase("es-MX") === "cuenta completa" ? "full_account" : "profile");
-    const accountCost = account?.cost == null || account.cost === "" ? null : Number(account.cost);
-    const capacity = Number(account?.profile_capacity);
-    const validCost = Number.isFinite(accountCost) && accountCost >= 0;
-    const validCapacity = Number.isInteger(capacity) && capacity > 0;
-    const allocatedCost = validCost && account && deliveryType === "full_account" ? accountCost :
-      validCost && account && deliveryType === "profile" && validCapacity ? accountCost / capacity : null;
-    return { sale, allocatedCost };
-  });
-  return {
-    total: allocations.reduce((total, item) => total + (item.allocatedCost ?? 0), 0),
-    missingCount: new Set(allocations.filter(item => item.allocatedCost == null).map(({ sale }) => sale.inventory_account_id || `sale:${sale.id}`)).size,
-  };
-};
+const currency = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
+const money = (n) => currency.format(n);
+const dateLabel = (day) => new Date(day + "T12:00:00Z").toLocaleDateString("es-MX", { day: "numeric", month: "short", timeZone: "UTC" });
+const dateRange = ([start,end]) => start === end ? dateLabel(start) : dateLabel(start) + " al " + dateLabel(end);
+const percent = (n) => new Intl.NumberFormat("es-MX", { style: "percent", maximumFractionDigits: 0 }).format(n);
+const PAGE_SIZE = 500;
 
-export default function Dashboard({ user }) {
-  const [loading,setLoading]=useState(true),[error,setError]=useState(""),[data,setData]=useState({clients:[],accounts:[],sales:[],payments:[],procedureSupplierPayments:[]});
-  const refresh=useCallback(async()=>{
-    setLoading(true);
-    const [c,a,s,p,procedureSupplierPayments]=await Promise.all([
-      supabase.from("clients").select("id,full_name,created_at"),
-      supabase.from("inventario_cuentas").select("id,service,account_label,purchase_date,customers,provider,cost,profile_capacity"),
-      supabase.from("sales").select("id,client_name,service,amount,status,sale_date,inventory_account_id,delivery_type,profile_name").order("sale_date",{ascending:false}),
-      supabase.from("payments").select("id,amount,paid_at,sale_id"),
-      supabase.from("procedure_supplier_payments").select("amount,paid_at").eq("user_id",user.id),
-    ]);
-    const failed=[c,a,s,p,procedureSupplierPayments].find(result=>result.error);
-    if(failed)setError(failed.error.message);
-    else{setError("");setData({clients:c.data||[],accounts:a.data||[],sales:s.data||[],payments:p.data||[],procedureSupplierPayments:procedureSupplierPayments.data||[]});}
-    setLoading(false);
-  },[user.id]);
-  useEffect(()=>{queueMicrotask(()=>void refresh());},[refresh]);
+async function dashboardRows(table, columns, userId, signal) {
+  const rows = [];
+  let cursor;
+  while (true) {
+    let query = supabase.from(table).select(columns).eq("user_id",userId).order("id").limit(PAGE_SIZE);
+    if (cursor) query = query.gt("id",cursor);
+    const { data,error } = await query.abortSignal(signal);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < PAGE_SIZE) return rows;
+    cursor = data.at(-1).id;
+  }
+}
 
-  const today=dateOnly();
-  const currentDate=new Date();
-  const daysSinceMonday=(currentDate.getDay()+6)%7;
-  const weekStart=dateOnly(-daysSinceMonday);
-  const weekEnd=dateOnly(6-daysSinceMonday);
-  const monthStart=`${today.slice(0,7)}-01`;
-  const monthEnd=dateOnly(-1,new Date(currentDate.getFullYear(),currentDate.getMonth()+1,1));
-  const todaySales=sumSales(data.sales,today,today);
-  const weekSalesRows=data.sales.filter(sale=>sale.sale_date>=weekStart&&sale.sale_date<=weekEnd&&sale.status!=="cancelled");
-  const monthSalesRows=data.sales.filter(sale=>sale.sale_date>=monthStart&&sale.sale_date<=monthEnd&&sale.status!=="cancelled");
-  const weeklySales=sumSales(data.sales,weekStart,weekEnd);
-  const monthlySales=sumSales(data.sales,monthStart,monthEnd);
-  const accountsById=new Map(data.accounts.map(account=>[account.id,account]));
-  const weeklyAccountCosts=accountCostsForSales(weekSalesRows,accountsById);
-  const monthlyAccountCosts=accountCostsForSales(monthSalesRows,accountsById);
-  const weeklyProcedureSupplierCost=data.procedureSupplierPayments.filter(payment=>payment.paid_at>=weekStart&&payment.paid_at<=weekEnd).reduce((total,payment)=>total+Number(payment.amount||0),0);
-  const monthlyProcedureSupplierCost=data.procedureSupplierPayments.filter(payment=>payment.paid_at>=monthStart&&payment.paid_at<=monthEnd).reduce((total,payment)=>total+Number(payment.amount||0),0);
-  const weeklyProfit=weeklySales-weeklyAccountCosts.total-weeklyProcedureSupplierCost;
-  const monthlyProfit=monthlySales-monthlyAccountCosts.total-monthlyProcedureSupplierCost;
-  const paidBySale=new Map(data.payments.reduce((acc,p)=>{acc.set(p.sale_id,(acc.get(p.sale_id)||0)+Number(p.amount));return acc;},new Map()));
-  const outstanding=data.sales.filter(s=>s.status==="pending").reduce((a,s)=>a+Math.max(0,Number(s.amount)-(paidBySale.get(s.id)||0)),0);
-  const totalPaid=data.payments.reduce((a,p)=>a+Number(p.amount),0);
-  const expiring=data.accounts.map(a=>{const d=new Date(`${a.purchase_date}T12:00:00`);d.setDate(d.getDate()+28);return {...a,expires:d.toISOString().slice(0,10)};}).filter(a=>a.expires>=today&&a.expires<=dateOnly(7)).sort((a,b)=>a.expires.localeCompare(b.expires));
-  const title=user?.user_metadata?.full_name||user?.email?.split("@")[0]||"tu cuenta";
-
-  return <main className="op-page dashboard-live">
-    <header className="op-heading"><div><p className="op-eyebrow">RESUMEN DEL NEGOCIO</p><h1>Hola, {title}</h1><p>{new Date().toLocaleDateString("es-MX",{weekday:"long",day:"numeric",month:"long",year:"numeric"})} · Actividad del sistema</p></div><button type="button" className="op-button secondary" onClick={()=>void refresh()} disabled={loading}><RefreshCw size={16}/> {loading?"Actualizando…":"Actualizar"}</button></header>
-    {error&&<p className="op-notice error">No se pudieron cargar todos los indicadores: {error}</p>}
-    <div className="op-stats">
-      <Metric icon={<CircleDollarSign/>} label="Ventas de hoy" value={loading?"…":money(todaySales)} tone="green"/>
-      <Metric icon={<ArrowUpRight/>} label="Ventas de la semana (lun-dom)" value={loading?"…":money(weeklySales)} tone="blue"/>
-      <Metric icon={<CalendarDays/>} label="Ventas del mes calendario" value={loading?"…":money(monthlySales)} tone="blue"/>
-      <Metric icon={<CircleDollarSign/>} label="Ganancia semanal" value={loading?"…":money(weeklyProfit)} tone={weeklyProfit>=0?"green":"red"}/>
-      <Metric icon={<CalendarDays/>} label="Ganancia del mes calendario" value={loading?"…":money(monthlyProfit)} tone={monthlyProfit>=0?"green":"red"}/>
-      <Metric icon={<Users/>} label="Clientes" value={loading?"…":data.clients.length}/>
-      <Metric icon={<AlertTriangle/>} label="Por cobrar" value={loading?"…":money(outstanding)} tone="amber"/>
-      <Metric icon={<CreditCard/>} label="Cuentas" value={loading?"…":data.accounts.length}/>
-      <Metric icon={<ArrowDownLeft/>} label="Pagos registrados" value={loading?"…":money(totalPaid)} tone="blue"/>
-    </div>
-    {!loading&&<p className="dashboard-finance-note">Semana del {readableDate(weekStart)} al {readableDate(weekEnd)} y mes calendario del {readableDate(monthStart)} al {readableDate(monthEnd)}. En ambos periodos, la ganancia resta a cada perfil su parte del costo de la cuenta (costo dividido entre sus perfiles); si se vende la cuenta completa, resta el costo total. También resta los pagos a proveedores de trámites realizados durante cada periodo. Las ventas canceladas no se cuentan.{weeklyAccountCosts.missingCount>0&&<> Falta calcular el costo de {weeklyAccountCosts.missingCount} venta(s) o cuenta(s) de esta semana.</>}{monthlyAccountCosts.missingCount>0&&<> Falta calcular el costo de {monthlyAccountCosts.missingCount} venta(s) o cuenta(s) de este mes.</>}</p>}
-    <div className="op-dashboard-grid"><section className="op-table-card"><header><h2>Ventas recientes</h2><Link to="/ventas">Ver ventas <ArrowUpRight size={14}/></Link></header>{loading?<p className="op-empty">Cargando…</p>:data.sales.length?<div className="op-table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Servicio</th><th>Importe</th><th>Estado</th></tr></thead><tbody>{data.sales.map(s=><tr key={s.id}><td data-label="Fecha">{new Date(`${s.sale_date}T12:00:00`).toLocaleDateString("es-MX")}</td><td data-label="Cliente">{s.client_name}</td><td data-label="Servicio">{s.service}</td><td data-label="Importe">{money(s.amount)}</td><td data-label="Estado"><Status value={s.status}/></td></tr>)}</tbody></table></div>:<p className="op-empty">Todavía no hay ventas registradas. <Link to="/ventas">Registrar una venta</Link></p>}</section><section className="op-table-card"><header><h2>Cuentas por vencer</h2><Link to="/cuentas">Ver cuentas <ArrowUpRight size={14}/></Link></header>{loading?<p className="op-empty">Cargando…</p>:expiring.length?<div className="op-table-wrap"><table><thead><tr><th>Servicio</th><th>Cuenta</th><th>Vencimiento</th></tr></thead><tbody>{expiring.map(r=><tr key={r.id}><td data-label="Servicio">{r.service}</td><td data-label="Cuenta">{r.account_label}</td><td data-label="Vencimiento">{new Date(`${r.expires}T12:00:00`).toLocaleDateString("es-MX")}</td></tr>)}</tbody></table></div>:<p className="op-empty">No hay cuentas por vencer en los próximos 7 días.</p>}</section></div>
-    <div className="op-quick-links"><Link to="/clientes"><Users/> Clientes</Link><Link to="/inventario"><Boxes/> Inventario</Link><Link to="/ventas"><ArrowUpRight/> Registrar ventas</Link><Link to="/pagos"><CreditCard/> Capturar pagos</Link></div>
+export default function Dashboard({ user, can }) {
+  const [period,setPeriod] = useState("month"), [reload,setReload] = useState(0), [state,setState] = useState({loading:true,data:null,error:false});
+  const requestNumber = useRef(0);
+  useEffect(() => {
+    const controller = new AbortController(), version = ++requestNumber.current;
+    async function load() {
+      try {
+        const get = (table,fields) => dashboardRows(table,fields,user.id,controller.signal);
+        const [clients,accounts,sales,payments,supplierPayments] = await Promise.all([
+          get("clients","id"),
+          get("inventario_cuentas","id,service,account_label,purchase_date,duration,unit,inventory_operational_status,cost,profile_capacity"),
+          get("sales","id,created_at,client_name,service,amount,status,sale_date,inventory_account_id,delivery_type,profile_name,notes"),
+          get("payments","id,amount,sale_id"),
+          get("procedure_supplier_payments","id,amount,paid_at"),
+        ]);
+        sales.sort((a,b) => b.sale_date.localeCompare(a.sale_date) || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+        if (version === requestNumber.current && !controller.signal.aborted) setState({loading:false,error:false,data:{clients,accounts,sales,payments,supplierPayments}});
+      } catch {
+        if (version === requestNumber.current && !controller.signal.aborted) setState((old) => ({...old,loading:false,error:true}));
+      }
+    }
+    void load();
+    return () => controller.abort();
+  },[user.id,reload]);
+  const dates = dashboardPeriods();
+  const [start,end] = dates[period];
+  const { loading,data,error } = state;
+  const summary = useMemo(() => data ? summarizePerformance(data.sales,data.accounts,data.supplierPayments,[start,end]) : null,[data,start,end]);
+  function refresh() { setState((old) => ({...old,loading:true,error:false})); setReload((n) => n+1); }
+  const payMap = new Map();
+  let paid = 0;
+  for (const row of data?.payments || []) { const value = Number(row.amount); paid += value; payMap.set(row.sale_id,(payMap.get(row.sale_id)||0)+value); }
+  const outstanding = data?.sales.reduce((sum,sale) => sale.status === "pending" ? sum+Math.max(0,Number(sale.amount)-(payMap.get(sale.id)||0)) : sum,0);
+  const today = dates.today[0], nextWeek = shiftDay(today,7);
+  const expiring = (data?.accounts || []).map((account) => ({...account,expires:accountExpiry(account)}))
+    .filter((account) => account.expires && account.expires>=today && account.expires<=nextWeek).sort((a,b)=>a.expires.localeCompare(b.expires));
+  const who = user.user_metadata?.full_name || user.email?.split("@")[0] || "tu cuenta";
+  return <main className="op-page dashboard-live dash-performance">
+    <header className="dash-header">
+      <div><p className="dash-kicker">RESUMEN DEL NEGOCIO</p><h1>Rendimiento del negocio</h1><p>Hola, {who}. Revisa qué vendes, cuánto ganas y de dónde vienen tus ventas.</p></div>
+      <div className="dash-tools">
+        <div className="dash-period" role="group" aria-label="Periodo de ventas">{[["today","Hoy"],["week","Semana"],["month","Mes"]].map(([id,label])=>
+          <button type="button" key={id} aria-pressed={period===id} onClick={()=>setPeriod(id)}>{label}</button>)}</div>
+        <button type="button" className="dash-refresh" onClick={refresh} disabled={loading}><RefreshCw size={16}/><span>{loading?"Actualizando…":"Actualizar"}</span></button>
+      </div>
+    </header>
+    <p className="dash-range">{dateRange([start,end])} · MXN</p>
+    {error && <p className="op-notice error" role="alert">{data?"No se pudieron actualizar los datos. Se muestra la última carga.":"No se pudieron cargar los datos del Dashboard."} <button type="button" onClick={refresh}>Reintentar</button></p>}
+    {!summary && !error && <p className="op-notice" role="status">Cargando ventas e indicadores…</p>}
+    {summary && <>
+      <div className="dash-metrics">
+        <Metric label="Ventas totales" value={money(summary.salesTotal)} detail="Directas + tienda en línea" tone="sales"/>
+        <Metric label="Ganancia estimada" value={money(summary.gain)} detail={summary.missingCount ? summary.missingCount===1 ? "1 venta con costo pendiente" : summary.missingCount+" ventas con costo pendiente" : "Después de los costos registrados"} tone={summary.gain<0?"loss":"gain"}/>
+        <Metric label="Ventas de la tienda" value={money(summary.storeTotal)} detail={summary.storeRows.length+(summary.storeRows.length===1 ? " venta registrada" : " ventas registradas")+" · Incluidas en el total"}/>
+      </div>
+      <div className="dash-overview">
+        <Platforms rows={summary.platforms}/>
+        <StorePerformance summary={summary}/>
+      </div>
+      <p className="dash-finance-note">Las ventas canceladas no se cuentan. La ganancia por plataforma descuenta el costo de la cuenta completa o la parte proporcional del perfil. {summary.supplierCost!==0 && <>La ganancia total también resta {money(summary.supplierCost)} en pagos a proveedores de trámites del periodo, sin asignarlos a plataformas. </>}{summary.missingCount>0 && <strong>La ganancia es provisional: hay ventas sin un costo registrado.</strong>}</p>
+      <div className="dash-operational" aria-label="Indicadores operativos">
+        <Metric label="Por cobrar" value={money(outstanding)} detail="Saldo pendiente de ventas" tone="attention"/>
+        <Metric label="Clientes" value={data.clients.length} detail="Registrados"/>
+        <Metric label="Cuentas" value={data.accounts.length} detail="En inventario"/>
+        <Metric label="Pagos registrados" value={money(paid)} detail="Histórico"/>
+      </div>
+      <div className="op-dashboard-grid">
+        <section className="op-table-card"><header><h2>Ventas recientes</h2>{can("sales_view")&&<Link to="/ventas">Ver ventas <ArrowUpRight size={14}/></Link>}</header>
+          {data.sales.length ? <SalesTable rows={data.sales.slice(0,8)}/> : <p className="op-empty">Todavía no hay ventas registradas.</p>}
+        </section>
+        <section className="op-table-card"><header><h2>Cuentas por vencer</h2>{can("accounts_view")&&<Link to="/cuentas">Ver cuentas <ArrowUpRight size={14}/></Link>}</header>
+          {expiring.length ? <ul className="dash-expiry">{expiring.slice(0,8).map((a)=><li key={a.id}><span><b>{a.service}</b><small>{a.account_label}</small></span><time dateTime={a.expires}>{dateLabel(a.expires)}</time></li>)}</ul>:<p className="op-empty">No hay cuentas por vencer en los próximos 7 días.</p>}
+          {expiring.length>8&&<p className="dash-finance-note">{expiring.length} cuentas por vencer en total.</p>}
+        </section>
+      </div>
+    </>}
+    <nav className="op-quick-links" aria-label="Atajos del Dashboard">
+      {can("clients_view")&&<Link to="/clientes"><Users/> Clientes</Link>}
+      {can("inventory_view")&&<Link to="/inventario"><Boxes/> Inventario</Link>}
+      {can("sales_view")&&<Link to="/ventas"><ArrowUpRight/> {can("sales_edit")?"Registrar venta":"Ventas"}</Link>}
+      {can("payments_view")&&<Link to="/pagos"><CreditCard/> {can("payments_edit")?"Capturar pago":"Pagos"}</Link>}
+    </nav>
   </main>;
 }
-function Metric({icon,label,value,tone="blue"}){return <article className={`op-metric ${tone}`}><span>{icon}</span><div><small>{label}</small><strong>{value}</strong></div></article>}
-function Status({value}){return <span className={`op-status ${value}`}>{({pending:"Por cobrar",paid:"Pagada",cancelled:"Cancelada"})[value]||value}</span>}
+
+function Metric({label,value,detail,tone=""}) {
+  return <article className={"dash-metric "+tone}><small>{label}</small><strong>{value}</strong>{detail&&<p>{detail}</p>}</article>;
+}
+
+function Platforms({ rows }) {
+  const max = Math.max(1,...rows.flatMap((row)=>[Math.abs(row.sales),Math.abs(row.gain)]));
+  return <section className="dash-card dash-platforms" aria-labelledby="dash-platform-title">
+    <p className="dash-kicker">RENDIMIENTO · TODOS LOS CANALES</p><h2 id="dash-platform-title">Ventas y ganancia por plataforma</h2>
+    <p className="dash-sub">Comparación en pesos mexicanos</p>
+    {!rows.length ? <p className="op-empty">No hay ventas registradas en este periodo.</p> : <>
+      <div className="dash-legend"><span>Ventas</span><span>Ganancia estimada</span></div>
+      <ul className="dash-platform-list">{rows.map((row)=><li key={row.label} className="dash-platform-row">
+        <div className="dash-platform-brand"><span className={"dash-brand "+row.tone} aria-hidden="true">{row.glyph}</span><strong>{row.label}</strong></div>
+        <div className="dash-bars">
+          <Bar label="Ventas" value={row.sales} max={max} tone="sales"/>
+          <Bar label="Ganancia estimada" value={row.gain} max={max} tone={row.gain<0?"loss":"gain"}/>
+          {row.missing>0&&<span className="dash-cost-warning"><CircleAlert size={12}/> {row.missing} {row.missing===1?"venta sin costo":"ventas sin costo"}</span>}
+        </div>
+      </li>)}</ul>
+    </>}
+  </section>;
+}
+
+function Bar({ label,value,max,tone }) {
+  return <div className={"dash-bar "+tone}><span className="dash-bar-track" aria-hidden="true"><i style={{width:(Math.abs(value)/max*100)+"%"}}/></span><span><span className="dash-sr">{label}: </span>{money(value)}</span></div>;
+}
+
+function StorePerformance({ summary }) {
+  const {salesTotal,storeTotal,directTotal,storeRows,storePlatforms} = summary;
+  const validShare = salesTotal>0 && storeTotal>=0 && directTotal>=0;
+  const share = validShare ? storeTotal/salesTotal : null;
+  return <section className="dash-card dash-store" aria-labelledby="dash-store-title">
+    <p className="dash-kicker"><ShoppingBag size={14}/> CANAL EN LÍNEA</p><h2 id="dash-store-title">Ventas de la tienda</h2>
+    <strong className="dash-store-total">{money(storeTotal)}</strong><p className="dash-sub">{storeRows.length} {storeRows.length===1?"venta registrada":"ventas registradas"} en el periodo</p>
+    <section className="dash-channel" aria-labelledby="dash-channel-title">
+      <h3 id="dash-channel-title">Ventas por canal</h3>
+      <div className="dash-channel-body">
+        <div className={"dash-ring"+(share===null?" empty":"")} style={{"--share":((share??0)*100)+"%"}} aria-hidden="true"><div><b>{share===null?"—":percent(share)}</b><small>en línea</small></div></div>
+        <dl>
+          <div className="dash-channel-direct"><dt>Ventas directas</dt><dd>{money(directTotal)} {share!==null&&<small>{percent(1-share)}</small>}</dd></div>
+          <div className="dash-channel-store"><dt>Tienda en línea</dt><dd>{money(storeTotal)} {share!==null&&<small>{percent(share)}</small>}</dd></div>
+        </dl>
+      </div>
+    </section>
+    {storePlatforms.length ? <>
+      <h3 className="dash-store-platform-title">Ventas en línea por plataforma</h3>
+      <ul className="dash-store-list">{storePlatforms.map((item)=><li key={item.label}><span>{item.label}</span><b>{money(item.storeSales)}</b></li>)}</ul>
+      <details className="dash-store-details"><summary>Ver ventas de la tienda</summary><ul className="dash-store-list">
+        {storeRows.map((sale)=><li key={sale.id}><span>{sale.service}<small>{dateLabel(sale.sale_date)} · {statusLabel(sale.status)}</small></span><b>{money(Number(sale.amount))}</b></li>)}
+      </ul></details>
+    </> : <p className="dash-no-store">Todavía no hay ventas de la tienda en este periodo.</p>}
+  </section>;
+}
+
+const statusLabel = (status) => ({pending:"Por cobrar",paid:"Pagada",cancelled:"Cancelada"})[status]||status;
+function SalesTable({ rows }) {
+  return <div className="op-table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Servicio</th><th>Importe</th><th>Estado</th></tr></thead><tbody>
+    {rows.map((s)=><tr key={s.id}><td data-label="Fecha">{dateLabel(s.sale_date)}</td><td data-label="Cliente">{s.client_name}</td><td data-label="Servicio">{s.service}<small>{isStoreSale(s)?"Tienda en línea":"Directa"}</small></td><td data-label="Importe">{money(Number(s.amount))}</td><td data-label="Estado"><span className={"op-status "+s.status}>{statusLabel(s.status)}</span></td></tr>)}
+  </tbody></table></div>;
+}
