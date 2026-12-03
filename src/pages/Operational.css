@@ -77,7 +77,4 @@
 .sale-checkout-footer small,.sale-checkout-footer strong{display:block}
 .sale-checkout-footer small{color:#a7b6c9}
 .sale-checkout-footer strong{font-size:19px}
-.sales-operation-heading{background:#112237;color:#dbedff}
-.op-table-wrap .sales-operation-heading strong{display:inline;margin-right:8px}
-.sales-operation-heading span{color:#a7b6c9}
 @media(max-width:760px){.sale-item-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

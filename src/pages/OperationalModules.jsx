@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Boxes, Check, CircleDollarSign, Clock3, Copy, CreditCard, MessageCircle, Plus, Search, Truck, UserRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
@@ -144,6 +144,7 @@ async function readSalesPages(buildQuery) {
 }
 
 const MAX_SALE_ITEMS = 20;
+const MAX_SALE_LINES = 10;
 const newSaleLine = () => ({ key: crypto.randomUUID(), service: "", delivery_type: "profile", inventory_account_id: "", manual: false, quantity: "1", amount: "" });
 const lineCount = (lines) => lines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
 
@@ -195,7 +196,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
   const [delivery,setDelivery]=useState(null),[copyNotice,setCopyNotice]=useState("");
   const [form,setForm]=useState({client_id:"",sale_date:today(),payment_status:"pending",notes:""});
   const refresh=useCallback(async()=>{setLoading(true);const [s,c]=await Promise.all([
-    readSalesPages(() => supabase.from("sales").select("*").order("sale_date",{ascending:false}).order("created_at",{ascending:false}).order("id")),
+    readSalesPages(() => supabase.from("sales").select("*").order("sale_date",{ascending:false}).order("id")),
     readSalesPages(() => supabase.from("clients").select("id,full_name,phone").order("full_name").order("id")),
   ]);
   if (!s.error) setRows(s.data);
@@ -230,12 +231,6 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
   const visible = rows.filter(row => (showCancelled || row.status !== "cancelled") &&
     normalizeSearchText([row.client_name, row.service, row.profile_name, row.status].join(" ")).includes(historyTerm));
   const total=rows.filter(r=>r.status!=="cancelled").reduce((s,r)=>s+Number(r.amount),0);
-  const visibleGroups = new Map();
-  for (const row of visible) {
-    const key = row.inventory_operation_id ? `${row.user_id}:${row.inventory_operation_id}` : row.id;
-    if (!visibleGroups.has(key)) visibleGroups.set(key, []);
-    visibleGroups.get(key).push(row);
-  }
   const accessMessage=delivery?[
     `Hola ${delivery.deliveries[0].client_name}, aquí están tus accesos:`,
     ...delivery.deliveries.map((item,index)=>[
@@ -277,7 +272,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
     if ((clientMode==="existing"&&!form.client_id)||(clientMode==="new"&&(!canCreateClient||clientForm.full_name.trim().length<2))) {
       setNotice("Elige o registra al cliente de la venta."); return;
     }
-    if (!servicesCurrent || quantity>MAX_SALE_ITEMS || lines.some(line=>
+    if (!servicesCurrent || quantity>MAX_SALE_ITEMS || lines.length>MAX_SALE_LINES || lines.some(line=>
       !serviceResult[line.delivery_type].some(item=>item.service===line.service&&Number(item.accounts_with_credentials)>0) ||
       !Number.isInteger(Number(line.quantity)) || Number(line.quantity)<1 ||
       !/^\d{1,10}(\.\d{1,2})?$/.test(line.amount||"0") ||
@@ -288,27 +283,40 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
     operationRef.current ??= crypto.randomUUID();
     setSaving(true);setNotice("");setCopyNotice("");setDelivery(null);
     try {
-      const {data,error}=await supabase.rpc("create_inventory_sale_operation",{
-        p_operation_id:operationRef.current,
+      // Reserve explicitly selected accounts first, then full accounts before
+      // automatic profiles, so an automatic profile cannot consume their capacity.
+      const allocationOrder=lines.map((line,index)=>({line,index})).sort((a,b)=>
+        Number(b.line.manual)-Number(a.line.manual)
+        || Number(b.line.delivery_type==="full_account")-Number(a.line.delivery_type==="full_account")
+        || a.index-b.index);
+      const {data,error}=await supabase.rpc("create_inventory_delivery_cart",{
+        p_request_id:operationRef.current,
         p_client_id:clientMode==="existing"?form.client_id:null,
         p_client_name:clientMode==="new"?clientForm.full_name.trim():"",
         p_client_phone:clientMode==="new"?clientForm.phone.trim():"",
         p_sale_date:form.sale_date,p_payment_status:form.payment_status,p_notes:form.notes.trim(),
-        p_lines:lines.map(line=>({service:line.service,delivery_type:line.delivery_type,
+        p_lines:allocationOrder.map(({line})=>({service:line.service,delivery_type:line.delivery_type,
           inventory_account_id:line.manual?line.inventory_account_id:null,
           quantity:Number(line.quantity),unit_amount:Number(line.amount||0)})),
       });
       if (error) { setNotice(error.message); return; }
-      if (!data?.already_registered && !data?.deliveries?.length) {
+      if (data?.deliveries?.length !== quantity) {
         setNotice("No se pudo confirmar el registro. Reintenta la misma operación para evitar duplicados."); return;
       }
       operationRef.current=null;
-      if (!data.already_registered) setDelivery(data);
+      let offset=0;
+      const deliveriesByLine=allocationOrder.map(({line,index})=>{
+        const next=offset+Number(line.quantity);
+        const deliveries=data.deliveries.slice(offset,next);
+        offset=next;
+        return {index,deliveries};
+      });
+      setDelivery({...data,deliveries:deliveriesByLine.sort((a,b)=>a.index-b.index).flatMap(item=>item.deliveries)});
       setForm({client_id:"",sale_date:today(),payment_status:"pending",notes:""});
       setLines([newSaleLine()]);setClientMode("existing");setClientForm({full_name:"",phone:""});setClientSearch("");
       setAvailabilityVersion(version=>version+1);
       await refresh();
-      setNotice(data.already_registered?"La venta quedó registrada anteriormente. Revisa el historial.":`La venta quedó registrada: ${data.deliveries.length} entrega(s), total ${money(data.total)}.`);
+      setNotice(`La venta quedó registrada: ${data.deliveries.length} entrega(s), total ${money(data.total_amount)}.`);
     } catch {
       setNotice("No se pudo confirmar el registro. Reintenta la misma operación para evitar duplicados.");
     } finally {
@@ -331,15 +339,15 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
       <p>Agrega los perfiles y cuentas completas que llevará este cliente. El estado de pago aplica a toda la operación.</p>
       {servicesCurrent&&serviceResult.error&&<p className="op-notice error" role="alert">{serviceResult.error}</p>}
       {lines.map((line,index)=><SaleItem key={line.key} line={line} number={index+1} saleDate={form.sale_date} availabilityVersion={availabilityVersion} services={servicesCurrent?serviceResult[line.delivery_type]:null} onChange={patch=>changeLine(line.key,patch)} removable={lines.length>1} onRemove={()=>setLines(current=>current.filter(item=>item.key!==line.key))}/>)}
-      <button type="button" className="op-button secondary" disabled={quantity>=MAX_SALE_ITEMS||lines.length>=MAX_SALE_ITEMS} onClick={()=>setLines(current=>[...current,newSaleLine()])}><Plus size={17}/> Agregar otro artículo</button>
+      <button type="button" className="op-button secondary" disabled={quantity>=MAX_SALE_ITEMS||lines.length>=MAX_SALE_LINES} onClick={()=>setLines(current=>[...current,newSaleLine()])}><Plus size={17}/> Agregar otro artículo</button>
     </section>
     <div className="sale-checkout-footer">
-      <div aria-live="polite"><small>{quantity} entrega(s) · Máximo {MAX_SALE_ITEMS} por operación</small><strong>Total: {money(checkoutTotal)}</strong></div>
+      <div aria-live="polite"><small>{quantity} entrega(s) · Hasta {MAX_SALE_LINES} artículos y {MAX_SALE_ITEMS} entregas por operación</small><strong>Total: {money(checkoutTotal)}</strong></div>
       <button className="op-button" disabled={saving||Boolean(duplicateClient)||!servicesCurrent||quantity>MAX_SALE_ITEMS}>{saving?"Registrando venta…":"Registrar operación"}</button>
     </div></fieldset></form>}
-    {delivery&&<section className="sales-delivery-card"><header><div><span className="op-status active">Venta registrada</span><h2>Accesos para {delivery.deliveries[0].client_name}</h2><p>{delivery.deliveries.length} entrega(s) · {money(delivery.total)}</p></div></header><pre>{accessMessage}</pre>{copyNotice&&<small>{copyNotice}</small>}<div className="sales-delivery-actions"><button type="button" className="op-button" onClick={copyAccess}><Copy size={16}/> Copiar accesos</button>{whatsappLink?<a className="op-button secondary" href={whatsappLink} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Enviar por WhatsApp</a>:<small>Agrega un teléfono de WhatsApp para abrir el mensaje al cliente.</small>}</div><small>WhatsApp abrirá un solo mensaje con todos los accesos para que lo revises y lo envíes.</small></section>}
+    {delivery&&<section className="sales-delivery-card"><header><div><span className="op-status active">Venta registrada</span><h2>Accesos para {delivery.deliveries[0].client_name}</h2><p>{delivery.deliveries.length} entrega(s) · {money(delivery.total_amount)}</p></div></header><pre>{accessMessage}</pre>{copyNotice&&<small>{copyNotice}</small>}<div className="sales-delivery-actions"><button type="button" className="op-button" onClick={copyAccess}><Copy size={16}/> Copiar accesos</button>{whatsappLink?<a className="op-button secondary" href={whatsappLink} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Enviar por WhatsApp</a>:<small>Agrega un teléfono de WhatsApp para abrir el mensaje al cliente.</small>}</div><small>WhatsApp abrirá un solo mensaje con todos los accesos para que lo revises y lo envíes.</small></section>}
     {cancelTarget && <section className="op-form" role="alertdialog" aria-labelledby="cancel-sale-title" ref={focusCancelSection} tabIndex={-1}>
-      <h2 id="cancel-sale-title">{cancelTarget.inventory_operation_id?"¿Eliminar este artículo de la operación?":"¿Eliminar esta venta?"}</h2>
+      <h2 id="cancel-sale-title">¿Eliminar esta venta?</h2>
       <p>{cancelTarget.client_name} · {cancelTarget.service} · {money(cancelTarget.amount)} · {new Date(cancelTarget.sale_date + "T12:00:00").toLocaleDateString("es-MX")}</p>
       <p>La venta quedará cancelada. Se liberará la asignación si existe. Si se usó el monedero, se ajustará el saldo o el crédito correspondiente.</p>
       {cancelError && <p role="alert" className="op-notice error">{cancelError}</p>}
@@ -349,13 +357,11 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
       </div>
     </section>}
     <label><input type="checkbox" checked={showCancelled} onChange={event => setShowCancelled(event.target.checked)} /> Mostrar ventas canceladas</label>
-    <DataTable title="Registro de entregas y ventas" search={query} setSearch={setQuery} loading={loading} empty={historyTerm ? "No hay ventas que coincidan con tu búsqueda." : "No hay ventas para mostrar."} hasRows={visible.length > 0}><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Cuenta / perfil</th><th>Importe</th><th>Cobro</th><th>Disponibilidad</th>{canEdit && <th>Acciones</th>}</tr></thead><tbody>{[...visibleGroups].map(([key,group])=><Fragment key={key}>
-      {group[0].inventory_operation_id&&<tr className="sales-operation-heading"><td colSpan={canEdit?7:6}><strong>Operación {group[0].inventory_operation_id.slice(0,8).toUpperCase()}</strong> <span>{group.length} entrega(s) mostrada(s) · {money(group.filter(item=>item.status!=="cancelled").reduce((sum,item)=>sum+Number(item.amount),0))}</span></td></tr>}
-      {group.map(r=><tr key={r.id}><td>{new Date(`${r.sale_date}T12:00:00`).toLocaleDateString("es-MX")}</td><td><strong>{r.client_name}</strong></td><td>{r.service}<small>{r.delivery_type==="full_account"?"Cuenta completa":r.profile_name||"Entrega"}</small></td><td>{money(r.amount)}</td><td><Status value={r.status}/></td><td>{r.status === "cancelled" || !r.inventory_account_id ? "—" : r.delivery_type === "full_account" ? "Ocupada" : "Perfil asignado"}</td>
+    <DataTable title="Registro de entregas y ventas" search={query} setSearch={setQuery} loading={loading} empty={historyTerm ? "No hay ventas que coincidan con tu búsqueda." : "No hay ventas para mostrar."} hasRows={visible.length > 0}><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Cuenta / perfil</th><th>Importe</th><th>Cobro</th><th>Disponibilidad</th>{canEdit && <th>Acciones</th>}</tr></thead><tbody>{visible.map(r=><tr key={r.id}><td>{new Date(`${r.sale_date}T12:00:00`).toLocaleDateString("es-MX")}</td><td><strong>{r.client_name}</strong></td><td>{r.service}<small>{r.delivery_type==="full_account"?"Cuenta completa":r.profile_name||"Entrega"}</small></td><td>{money(r.amount)}</td><td><Status value={r.status}/></td><td>{r.status === "cancelled" || !r.inventory_account_id ? "—" : r.delivery_type === "full_account" ? "Ocupada" : "Perfil asignado"}</td>
       {canEdit && <td>{r.status !== "cancelled" && r.user_id === userId && (r.procedure_order_id ?
         <Link to="/clientes">Ver trámite en Clientes</Link> :
-        <button type="button" className="op-text-button" disabled={Boolean(cancelTarget)} onClick={() => { setCancelError(""); setCancelTarget(r); }}>{r.inventory_operation_id?"Eliminar artículo":"Eliminar venta"}</button>)}</td>}
-    </tr>)}</Fragment>)}</tbody></table></DataTable>
+        <button type="button" className="op-text-button" disabled={Boolean(cancelTarget)} onClick={() => { setCancelError(""); setCancelTarget(r); }}>Eliminar venta</button>)}</td>}
+    </tr>)}</tbody></table></DataTable>
   </ModuleShell>;
 }
 
