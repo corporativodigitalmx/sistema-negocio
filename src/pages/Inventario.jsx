@@ -1,16 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Boxes, CalendarDays, Check, ClipboardPaste, Download, FileUp, Plus, Search, Trash2, UserRound, UserPlus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowLeft, Boxes, Check, ChevronDown, ClipboardPaste, Download, FileUp, List, Plus, Search, Trash2, UserPlus, X } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
+import InventoryPlatforms from "./InventoryPlatforms";
 import "./Inventario.css";
 
 const KEY = "sistema-negocio:inventory:v1";
 const TABLE = "inventario_cuentas";
+const PAGE_SIZE = 20;
+const EXPORT_PAGE_SIZE = 500;
+const INVENTORY_COLUMNS = "id,user_id,created_at,service,account_label,provider,purchase_date,duration,unit,customers,cost,notes,profile_capacity,inventory_operational_status,store_published,store_title,store_description,store_public_profile_price,store_public_account_price,store_reseller_profile_price,store_reseller_account_price";
 const SERVICES = ["Netflix", "Prime Video", "Disney+", "ViX", "Spotify", "Max", "Crunchyroll", "Otro"];
 const UNITS = { days: "días", months: "meses", years: "años" };
 
+const inventoryDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year:"numeric", month:"2-digit", day:"2-digit" });
 function today() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const parts = Object.fromEntries(inventoryDate.formatToParts(new Date()).map(({type,value})=>[type,value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 function parseDate(value) {
   if (!value) return null;
@@ -56,10 +61,6 @@ function load(userId) {
     const value = JSON.parse(localStorage.getItem(keyFor(userId)) || "[]");
     return Array.isArray(value) ? value : [];
   } catch { return []; }
-}
-function persistLocal(userId, records) {
-  try { localStorage.setItem(keyFor(userId), JSON.stringify(records)); }
-  catch { console.warn("No se pudo actualizar el respaldo local del inventario."); }
 }
 function id() { return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`; }
 function generateAccountIdentifier(service, recordId = id()) {
@@ -156,20 +157,23 @@ function parseInventoryBatch(value, defaults) {
   return { rows };
 }
 
-export default function Inventario({ userId, isSuperadmin = false, canViewAll = isSuperadmin, canEdit = true }) {
-  const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(true);
+export default function Inventario({ userId, isSuperadmin = false, canEdit = true }) {
+  const [summary, setSummary] = useState({ key: "", rows: [], error: "" });
+  const [pageResult, setPageResult] = useState({ key: "", rows: [], total: 0, error: "" });
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [page, setPage] = useState(1);
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const toolsMenu = useRef(null);
   const [saving, setSaving] = useState(false);
-  const [connectionError, setConnectionError] = useState(false);
   const [query, setQuery] = useState("");
   const [serviceFilter, setServiceFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [inventoryView, setInventoryView] = useState("all");
+  const [inventoryView, setInventoryView] = useState("platforms");
   const [renewal, setRenewal] = useState(null);
   const [renewalSaving, setRenewalSaving] = useState(false);
   const [renewalNotice, setRenewalNotice] = useState("");
   const renewalTrigger = useRef(null);
-  const [credentialSearchResult, setCredentialSearchResult] = useState({ query: "", accountIds: new Set(), error: false });
   const [formOpen, setFormOpen] = useState(false);
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
@@ -179,14 +183,13 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
   const [batchNotice, setBatchNotice] = useState("");
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueSearch, setIssueSearch] = useState("");
+  const [issueResults, setIssueResults] = useState({ query: "", rows: [], total: 0, error: "" });
   const [issueAccountId, setIssueAccountId] = useState("");
   const [issueDescription, setIssueDescription] = useState("");
   const [issueSaving, setIssueSaving] = useState(false);
   const [assignmentOpen, setAssignmentOpen] = useState(false);
   const [assignmentAccount, setAssignmentAccount] = useState(null);
   const [assignmentClients, setAssignmentClients] = useState([]);
-  const [assignmentStatuses, setAssignmentStatuses] = useState(null);
-  const [assignedClientNames, setAssignedClientNames] = useState({});
   const [assignmentClientId, setAssignmentClientId] = useState("");
   const [assignmentType, setAssignmentType] = useState("profile");
   const [assignmentDate, setAssignmentDate] = useState(today());
@@ -200,96 +203,77 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
   const [form, setForm] = useState(blank);
   const [notice, setNotice] = useState("");
   const [supplierSuggestions, setSupplierSuggestions] = useState([]);
-  useEffect(() => {
-    let active = true;
-    async function loadFromSupabase() {
-      setLoading(true);
-      let request = supabase.from(TABLE).select("*");
-      if (!canViewAll) request = request.eq("user_id", userId);
-      const [inventoryResult, clientNamesResult] = await Promise.all([
-        request.order("created_at", { ascending: false }),
-        supabase.rpc("inventory_account_client_names"),
-      ]);
-      const { data, error } = inventoryResult;
-      const { data: clientNameRows, error: clientNamesError } = clientNamesResult;
-      if (!active) return;
-      if (clientNamesError) {
-        setAssignedClientNames({});
-        setNotice(`No se pudieron cargar los clientes asignados: ${clientNamesError.message}`);
-      } else {
-        setAssignedClientNames(Object.fromEntries((clientNameRows || []).map((row) => [
-          row.inventory_account_id, Array.isArray(row.client_names) ? row.client_names : [],
-        ])));
-      }
-      if (error) {
-        setConnectionError(true);
-        setNotice(`No se pudo cargar desde Supabase: ${error.message}`);
-        setAccounts(load(userId));
-        setLoading(false);
-        return;
-      }
-      setConnectionError(false);
-      let records = (data || []).map(fromDatabase);
-      const localRecords = load(userId);
-      if (!records.length && localRecords.length) {
-        const { data: imported, error: importError } = await supabase.from(TABLE)
-          .upsert(localRecords.map((row) => toDatabase({ ...row, id: row.id || id() }, userId)), { onConflict: "id" })
-          .select("*");
-        if (!active) return;
-        if (importError) {
-          setNotice(`No se pudo migrar el inventario local: ${importError.message}`);
-          records = localRecords;
-        } else {
-          records = (imported || []).map(fromDatabase);
-          setNotice(`Se migraron ${records.length} cuentas locales a Supabase.`);
-        }
-      }
-      setAccounts(records);
-      setLoading(false);
-    }
-    if (userId) loadFromSupabase();
-    return () => { active = false; };
-  }, [userId, canViewAll]);
+  const summaryKey = JSON.stringify([userId, refreshToken]);
+  const pageKey = JSON.stringify([userId, refreshToken, serviceFilter, statusFilter, submittedQuery, page]);
+  const browsing = inventoryView === "list";
+  const formUsesSuppliers = formOpen || batchOpen;
+
+  function refreshInventory() {
+    setRefreshToken((previous) => previous + 1);
+  }
 
   useEffect(() => {
+    if (!userId) return;
     let active = true;
-    const search = query.trim().toLocaleLowerCase("es-MX");
-    if (!canEdit || !search) return () => { active = false; };
-    const timer = setTimeout(async () => {
-      const { data, error } = await supabase.rpc("search_inventory_credentials", { p_query: search });
-      if (!active) return;
-      if (error) {
-        setCredentialSearchResult({ query: search, accountIds: new Set(), error: true });
-        return;
-      }
-      setCredentialSearchResult({ query: search, accountIds: new Set((data || []).map((row) => row.inventory_account_id)), error: false });
-    }, 250);
-    return () => { active = false; clearTimeout(timer); };
-  }, [query, canEdit]);
-
-  useEffect(() => { let active = true; if (canEdit) supabase.from("suppliers").select("name").eq("user_id", userId).eq("active", true).order("name").then(({ data }) => { if (active) setSupplierSuggestions(data || []); }); return () => { active = false; }; }, [canEdit, userId]);
-
-  useEffect(() => {
-    let active = true;
-    if (canEdit) supabase.rpc("list_inventory_assignment_clients").then(({ data, error }) => {
-      if (!active) return;
-      setAssignmentClients(error ? [] : data || []);
+    supabase.rpc("inventory_platform_summary").then(({data,error})=>{
+      if (active) setSummary({key:summaryKey,rows:data||[],error:error?.message||""});
     });
-    return () => { active = false; };
-  }, [canEdit, userId]);
+    return ()=>{active=false;};
+  }, [summaryKey, userId]);
 
   useEffect(() => {
+    if (!userId || !browsing) return;
     let active = true;
-    if (canEdit) supabase.rpc("inventory_assignment_statuses").then(({ data, error }) => {
+    supabase.rpc("inventory_platform_page", {
+      p_service:serviceFilter==="all"?null:serviceFilter,
+      p_status:statusFilter,p_query:submittedQuery,p_page:page,
+    }).then(({data,error})=>{
       if (!active) return;
-      setAssignmentStatuses(error ? {} : Object.fromEntries((data || []).map((row) => [row.inventory_account_id, {
-        availableProfiles: row.available_profiles,
-        occupied: row.account_occupied,
-        accountUsername: row.account_username || "",
-      }])));
+      const total=Number(data?.total)||0;
+      const lastPage=Math.max(1,Math.ceil(total/PAGE_SIZE));
+      if (!error&&page>lastPage) { setPage(lastPage); return; }
+      const rows=(data?.accounts||[]).map(row=>({
+        ...fromDatabase(row),
+        expirationDate:row.expiration_date||expiration(row.purchase_date,row.duration,row.unit),
+        assignedClients:mergeCustomerNames(row.customers,row.assigned_client_names),
+        accountUsername:row.account_username||"",
+        occupied:Boolean(row.account_occupied),
+      }));
+      setPageResult({key:pageKey,rows,total,error:error?.message||""});
     });
-    return () => { active = false; };
-  }, [canEdit, userId, accounts]);
+    return ()=>{active=false;};
+  }, [browsing,userId,pageKey,serviceFilter,statusFilter,submittedQuery,page]);
+
+  useEffect(() => {
+    if (!canEdit || !formUsesSuppliers) return;
+    let active=true;
+    supabase.from("suppliers").select("name").eq("user_id",userId).eq("active",true).order("name").then(({data})=>{
+      if (active) setSupplierSuggestions(data||[]);
+    });
+    return ()=>{active=false;};
+  }, [canEdit,formUsesSuppliers,userId]);
+
+  useEffect(() => {
+    if (!canEdit || !issueOpen) return;
+    let active=true;
+    const term=issueSearch.trim();
+    const timer=setTimeout(()=>{
+      supabase.rpc("inventory_platform_page",{p_service:null,p_status:"reportable",p_query:term,p_page:1}).then(({data,error})=>{
+        if(active) setIssueResults({query:term,rows:data?.accounts||[],total:Number(data?.total)||0,error:error?.message||""});
+      });
+    },term?250:0);
+    return ()=>{active=false;clearTimeout(timer);};
+  },[canEdit,issueOpen,issueSearch,userId]);
+
+  useEffect(() => {
+    if (!canEdit || !assignmentOpen) return;
+    let active=true;
+    supabase.rpc("list_inventory_assignment_clients").then(({data,error})=>{
+      if (!active) return;
+      setAssignmentClients(error?[]:data||[]);
+    });
+    return ()=>{active=false;};
+  },[canEdit,assignmentOpen,userId]);
 
   useEffect(() => {
     let active = true;
@@ -306,66 +290,47 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
     return () => { active = false; };
   }, [assignmentOpen, assignmentAccount, assignmentDate]);
 
-  const rows = useMemo(() => accounts
-    .map((row) => ({
-      ...row,
-      expirationDate: expiration(row.purchaseDate, row.duration, row.unit),
-      assignedClients: mergeCustomerNames(row.customers, assignedClientNames[row.id]),
-    }))
-    .sort((a, b) => {
-      const aAssignment = assignmentStatuses?.[a.id];
-      const bAssignment = assignmentStatuses?.[b.id];
-      const aOccupied = Boolean(a.assignedClients?.length || (aAssignment
-        && a.operationalStatus === "available" && statusFor(a.expirationDate).key !== "expired"
-        && Number(aAssignment.availableProfiles) < Number(a.profileCapacity || 5)));
-      const bOccupied = Boolean(b.assignedClients?.length || (bAssignment
-        && b.operationalStatus === "available" && statusFor(b.expirationDate).key !== "expired"
-        && Number(bAssignment.availableProfiles) < Number(b.profileCapacity || 5)));
-      if (aOccupied !== bOccupied) return Number(aOccupied) - Number(bOccupied);
-      const aCreatedAt = Date.parse(a.createdAt || "") || 0;
-      const bCreatedAt = Date.parse(b.createdAt || "") || 0;
-      return bCreatedAt - aCreatedAt;
-    }), [accounts, assignmentStatuses, assignedClientNames]);
+  const summaryCurrent=summary.key===summaryKey;
+  const loadingSummary=!summaryCurrent;
+  const loadingPage=browsing&&pageResult.key!==pageKey;
+  const pageError=loadingPage?"":pageResult.error;
+  const accounts=browsing&&!loadingPage&&!pageError?pageResult.rows:[];
+  const totalMatches=loadingPage?0:pageResult.total;
+  const lastPage=Math.max(1,Math.ceil(totalMatches/PAGE_SIZE));
+  const totals=summary.rows.reduce((result, row)=>({
+    accounts:result.accounts+Number(row.account_count||0),
+    expired:result.expired+Number(row.expired_count||0),
+    soon:result.soon+Number(row.soon_count||0),
+  }),{accounts:0,expired:0,soon:0});
+  const services=[...new Set([...summary.rows.map(row=>row.service),...SERVICES])].sort((a,b)=>a.localeCompare(b,"es-MX"));
+  const isExpiredView=statusFilter==="expired";
+  const renewalEnd=renewal?expiration(renewal.startsOn,renewal.row.duration,renewal.row.unit):"";
+  const canSaveRenewal=Boolean(renewalEnd&&renewalEnd>=today()&&renewal.startsOn<=today());
+  const issueQueryReady=issueResults.query===issueSearch.trim();
 
-  const stats = useMemo(() => rows.reduce((sum, row) => {
-    const status = inventoryStatus(row, row.expirationDate).key;
-    if (status === "soon") sum.soon += 1;
-    if (status === "expired") sum.expired += 1;
-    sum.assigned += row.assignedClients?.length || 0;
-    return sum;
-  }, { soon: 0, expired: 0, assigned: 0 }), [rows]);
-
-  const isExpiredView = inventoryView === "expired";
-  const renewalEnd = renewal ? expiration(renewal.startsOn, renewal.row.duration, renewal.row.unit) : "";
-  const canSaveRenewal = Boolean(renewalEnd && renewalEnd >= today() && renewal.startsOn <= today());
-  const matchingRows = rows.filter((row) => {
-    const normalizedQuery = query.trim().toLocaleLowerCase("es-MX");
-    const text = [row.service, row.accountLabel, row.provider, ...(row.assignedClients || [])].join(" ").toLocaleLowerCase("es-MX");
-    const matchesCredential = canEdit && credentialSearchResult.query === normalizedQuery && credentialSearchResult.accountIds.has(row.id);
-    const status = inventoryStatus(row, row.expirationDate).key;
-    return (!normalizedQuery || text.includes(normalizedQuery) || matchesCredential)
-      && (serviceFilter === "all" || row.service === serviceFilter)
-      && (isExpiredView ? status === "expired"
-        : statusFilter === "all" || (statusFilter === "unassigned" ? !row.assignedClients?.length : status === statusFilter));
-  });
-  const visible = isExpiredView
-    ? matchingRows.sort((a, b) => a.expirationDate.localeCompare(b.expirationDate))
-    : matchingRows;
-
-  const credentialSearchStatus = !canEdit || !query.trim() ? "idle"
-    : credentialSearchResult.query !== query.trim().toLocaleLowerCase("es-MX") ? "searching"
-      : credentialSearchResult.error ? "error" : "idle";
-
-  function selectInventoryView(view) {
-    if (view === inventoryView) return;
-    setInventoryView(view);
-    setQuery("");
-    setServiceFilter("all");
-    setStatusFilter("all");
+  function openInventory(service="all", status="all", term="") {
+    setInventoryView("list");setServiceFilter(service);setStatusFilter(status);
+    setQuery(term);setSubmittedQuery(term);setPage(1);
+    requestAnimationFrame(()=>document.getElementById("inventory-list-title")?.focus());
+  }
+  function openPlatforms() {
+    setInventoryView("platforms");setQuery("");setSubmittedQuery("");setPage(1);
+    requestAnimationFrame(()=>document.getElementById("inventory-platforms-title")?.focus());
+  }
+  function submitSearch(event) {
+    event.preventDefault();
+    const term=query.trim();
+    if (browsing) {setSubmittedQuery(term);setPage(1);}
+    else if (term) openInventory("all","all",term);
+  }
+  function openIssue() {
+    if (toolsMenu.current) toolsMenu.current.open=false;
+    setIssueResults({query:null,rows:[],total:0,error:""});
+    setIssueOpen(true);setIssueSearch("");setIssueAccountId("");setIssueDescription("");
   }
 
   function openRenewal(row, trigger) {
-    if (!canEdit || connectionError || row.operationalStatus !== "available"
+    if (!canEdit || row.operationalStatus !== "available"
       || statusFor(row.expirationDate).key !== "expired") return;
     renewalTrigger.current = trigger;
     setRenewal({ row, startsOn: today() });
@@ -383,7 +348,7 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
 
   async function saveRenewal(event) {
     event.preventDefault();
-    if (!canEdit || !renewal || renewalSaving || !canSaveRenewal || connectionError) return;
+    if (!canEdit || !renewal || renewalSaving || !canSaveRenewal) return;
     const { row, startsOn } = renewal;
     setRenewalSaving(true);
     setRenewalNotice("");
@@ -399,9 +364,7 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
         return;
       }
       const saved = fromDatabase(data);
-      const updated = accounts.map((item) => item.id === saved.id ? saved : item);
-      setAccounts(updated);
-      persistLocal(userId, updated);
+      refreshInventory();
       closeRenewal(false);
       setNotice(`Cuenta renovada en Inventario. Nuevo vencimiento: ${dateLabel(expiration(saved.purchaseDate, saved.duration, saved.unit))}.`);
       document.getElementById("inventory-list-title")?.focus();
@@ -419,6 +382,7 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
   async function openAssignment(row) {
     setAssignmentAccount(row);
     setAssignmentClientId("");
+    setAssignmentClients([]);
     setAssignmentType("profile");
     setAssignmentDate(today());
     setAssignmentNotes("");
@@ -445,21 +409,7 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
       return;
     }
     const client = assignmentClients.find((item) => item.id === assignmentClientId);
-    if (client?.full_name) {
-      setAssignedClientNames((current) => ({
-        ...current,
-        [assignmentAccount.id]: mergeCustomerNames(current[assignmentAccount.id], [client.full_name]),
-      }));
-    }
-    const remainingProfiles = Math.max(0, Number(assignmentAvailability?.available_profiles || 0) - (assignmentType === "profile" ? 1 : 0));
-    const startsTodayOrEarlier = assignmentDate <= today();
-    setAssignmentStatuses((current) => ({
-      ...(current || {}),
-      [assignmentAccount.id]: {
-        availableProfiles: startsTodayOrEarlier ? remainingProfiles : assignmentAvailability?.available_profiles || 0,
-        occupied: startsTodayOrEarlier && (assignmentType === "full_account" || remainingProfiles === 0),
-      },
-    }));
+    refreshInventory();
     setAssignmentOpen(false);
     setNotice(`${data?.profile_name || (assignmentType === "full_account" ? "Cuenta completa" : "Perfil")} asignado a ${client?.full_name || "cliente"}. Vigencia: 28 días.`);
   }
@@ -472,7 +422,7 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
     });
     setIssueSaving(false);
     if (error) { setNotice(`No se pudo registrar el reporte: ${error.message}`); return; }
-    setAccounts((current) => current.map((row) => row.id === issueAccountId ? { ...row, operationalStatus: "reported" } : row));
+    refreshInventory();
     setIssueOpen(false); setIssueSearch(""); setIssueAccountId(""); setIssueDescription("");
     setNotice("Problema registrado. La cuenta dejó de estar disponible para nuevas asignaciones y la tienda.");
   }
@@ -540,22 +490,20 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
       : await supabase.from(TABLE).insert(toDatabase({ ...row, ownerId: userId }, userId)).select("*").single();
     if (result.error) { setSaving(false); setNotice(`No se pudo guardar en Supabase: ${result.error.message}`); return; }
     const saved = fromDatabase(result.data);
-    setAccounts((current) => editingId ? current.map((item) => item.id === editingId ? saved : item) : [saved, ...current]);
-    persistLocal(userId, editingId ? accounts.map((item) => item.id === editingId ? saved : item) : [saved, ...accounts]);
     const { error: credentialsError } = await supabase.rpc("save_inventory_account_credentials", {
       p_inventory_account_id: saved.id, p_username: form.accessUsername.trim(), p_password: form.accessPassword,
     });
     if (credentialsError) {
+      let resultNote=" La cuenta conserva sus accesos anteriores.";
       if (!editingId) {
         const { error: cleanupError } = await supabase.from(TABLE).delete().eq("id", saved.id);
-        if (!cleanupError) {
-          const remaining = accounts.filter((item) => item.id !== saved.id);
-          setAccounts(remaining); persistLocal(userId, remaining);
-        }
+        resultNote=cleanupError?" No se pudo retirar la cuenta incompleta; revisa el inventario antes de reintentar.":" Se retiró la cuenta incompleta.";
       }
-      setSaving(false); setNotice(`No se pudieron guardar los accesos: ${credentialsError.message}${!editingId ? " Se intentó retirar la cuenta incompleta del inventario." : " La cuenta conserva sus accesos anteriores."}`); return;
+      refreshInventory();
+      setSaving(false); setNotice(`No se pudieron guardar los accesos: ${credentialsError.message}${resultNote}`); return;
     }
     setSaving(false);
+    refreshInventory();
     setNotice(editingId ? "Cuenta actualizada en Supabase." : "Cuenta agregada en Supabase.");
     closeForm();
   }
@@ -596,15 +544,14 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
       const insertedIds = (data || []).map((row) => row.id);
       const { error: cleanupError } = await supabase.from(TABLE).delete().in("id", insertedIds);
       setBatchSaving(false);
+      refreshInventory();
       setBatchNotice(cleanupError
         ? `No se guardaron todos los accesos (${failedCredentials.message}) y no se pudo retirar todo el lote. Revisa Inventario y elimina las cuentas incompletas.`
         : `No se guardaron los accesos del lote (${failedCredentials.message}); se retiraron las cuentas incompletas. Corrige los datos y vuelve a intentar.`);
       return;
     }
     setBatchSaving(false);
-    const merged = [...savedRows, ...accounts];
-    setAccounts(merged);
-    persistLocal(userId, merged);
+    refreshInventory();
     setBatchOpen(false);
     setBatchNotice("");
     setNotice(`Se agregaron ${savedRows.length} cuentas individuales al inventario.`);
@@ -613,116 +560,149 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
     if (!window.confirm(`¿Eliminar “${row.accountLabel}” del inventario?`)) return;
     const { error } = await supabase.from(TABLE).delete().eq("id", row.id);
     if (error) { setNotice(`No se pudo eliminar en Supabase: ${error.message}`); return; }
-    setAccounts((current) => current.filter((item) => item.id !== row.id));
-    persistLocal(userId, accounts.filter((item) => item.id !== row.id));
+    refreshInventory();
     setNotice("Cuenta eliminada de Supabase.");
   }
-  function exportBackup() {
-    const blob = new Blob([JSON.stringify({ app: "sistema-negocio", exportedAt: new Date().toISOString(), accounts }, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url; link.download = `respaldo-inventario-${today()}.json`; link.click();
-    URL.revokeObjectURL(url); setNotice("Respaldo descargado.");
+  async function exportBackup() {
+    if (exporting) return;
+    if (toolsMenu.current) toolsMenu.current.open=false;
+    setExporting(true);
+    setNotice("Preparando respaldo completo…");
+    try {
+      const accounts=[];
+      for (let start=0;;start+=EXPORT_PAGE_SIZE) {
+        const {data,error}=await supabase.from(TABLE).select(INVENTORY_COLUMNS).eq("user_id",userId)
+          .order("id").range(start,start+EXPORT_PAGE_SIZE-1);
+        if (error) throw error;
+        accounts.push(...(data||[]).map(fromDatabase));
+        if ((data||[]).length<EXPORT_PAGE_SIZE) break;
+      }
+      const blob=new Blob([JSON.stringify({app:"sistema-negocio",exportedAt:new Date().toISOString(),accounts},null,2)],{type:"application/json"});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;link.download=`respaldo-inventario-${today()}.json`;link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      setNotice(`Respaldo descargado: ${accounts.length} cuentas sin credenciales.`);
+    } catch (error) {setNotice(`No se pudo descargar el respaldo: ${error.message||"intenta de nuevo"}.`);}
+    finally {setExporting(false);}
   }
-  function restoreBackup(event) {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
+  async function importInventory(imported, onlyNew=false) {
+    if (!canEdit||saving) return;
+    if (!Array.isArray(imported)||!imported.length||imported.some(row=>!row||!row.accountLabel||!row.provider||!row.purchaseDate)) {
+      setNotice("No se encontró un respaldo válido con cuentas para restaurar.");return;
+    }
+    if (!window.confirm(onlyNew?
+      `El respaldo local contiene ${imported.length} cuentas. Solo se agregarán las que no existan. ¿Continuar?`:
+      `El respaldo agregará o actualizará sus ${imported.length} cuentas en Supabase. ¿Continuar?`)) return;
+    setSaving(true);
+    try {
+      const normalized=imported.map(row=>({...row,id:row.id||id(),ownerId:userId,customers:Array.isArray(row.customers)?row.customers:[]}));
+      const {error}=await supabase.from(TABLE).upsert(normalized.map(row=>toDatabase(row,userId)),
+        {onConflict:"id",ignoreDuplicates:onlyNew});
+      if(error) throw error;
+      refreshInventory();
+      setNotice(onlyNew?"Respaldo local revisado. Las cuentas existentes no se modificaron.":"Respaldo combinado con el inventario de Supabase.");
+    } catch (error) {setNotice(`No se pudo restaurar en Supabase: ${error.message||"intenta de nuevo"}.`);}
+    finally {setSaving(false);}
+  }
+  async function restoreBackup(event) {
+    const input=event.currentTarget;
+    const file=input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const payload = JSON.parse(String(reader.result));
-        const imported = Array.isArray(payload) ? payload : payload.accounts;
-        if (!Array.isArray(imported) || imported.some((row) => !row || !row.accountLabel || !row.provider || !row.purchaseDate)) throw new Error();
-        if (!window.confirm(`El respaldo agregará o actualizará sus ${imported.length} cuentas en Supabase. ¿Continuar?`)) return;
-        void (async () => {
-          const normalized = imported.map((row) => ({ ...row, id: row.id || id(), customers: Array.isArray(row.customers) ? row.customers : [] }));
-          setSaving(true);
-          const { data, error } = await supabase.from(TABLE).upsert(normalized.map((row) => toDatabase(row, userId)), { onConflict: "id" }).select("*");
-          setSaving(false);
-          if (error) { setNotice(`No se pudo restaurar en Supabase: ${error.message}`); return; }
-          const restored = (data || []).map(fromDatabase);
-          const merged = [...restored, ...accounts.filter((current) => !restored.some((item) => item.id === current.id))];
-          setAccounts(merged);
-          persistLocal(userId, merged);
-          setNotice("Respaldo combinado con el inventario de Supabase.");
-        })();
-      } catch { setNotice("El archivo no es un respaldo válido del inventario."); }
-      finally { input.value = ""; }
-    };
-    reader.readAsText(file);
+    input.value="";
+    if (toolsMenu.current) toolsMenu.current.open=false;
+    try {
+      const payload=JSON.parse(await file.text());
+      await importInventory(Array.isArray(payload)?payload:payload?.accounts);
+    } catch {setNotice("El archivo no es un respaldo válido del inventario.");}
+  }
+  function restoreLocal() {
+    if (toolsMenu.current) toolsMenu.current.open=false;
+    void importInventory(load(userId),true);
   }
 
   return <main className="inventory-page">
     <header className="inventory-heading">
-      <div><p className="inventory-eyebrow">CONTROL DE SUSCRIPCIONES</p><h1>Inventario de cuentas</h1><p className="inventory-subtitle">Proveedores, vencimientos y clientes en un solo lugar.</p></div>
+      <div><p className="inventory-eyebrow">CONTROL DE SUSCRIPCIONES</p><h1 id="inventory-platforms-title" tabIndex={-1}>Inventario por plataforma</h1><p className="inventory-subtitle">Entra a una plataforma para administrar solo sus cuentas.</p></div>
       <div className="inventory-actions">
-        {canEdit && <button className="inv-button secondary" type="button" onClick={() => { setIssueOpen(true); setIssueSearch(""); setIssueAccountId(""); setIssueDescription(""); }}><AlertTriangle size={17} /> Reportar problema</button>}
-        <button className="inv-button secondary" type="button" onClick={exportBackup} disabled={!accounts.length}><Download size={17} /> Respaldo</button>
-        <label className="inv-button secondary upload-button"><FileUp size={17} /> Restaurar<input type="file" accept="application/json,.json" onChange={restoreBackup} /></label>
-        {canEdit && <button className="inv-button primary" type="button" onClick={() => setAddChoiceOpen(true)}><Plus size={18} /> Agregar cuentas</button>}
+        <details ref={toolsMenu} className="ips-tools">
+          <summary className="inv-button secondary"><ChevronDown size={17} aria-hidden="true"/> Más acciones</summary>
+          <div className="ips-tools-nav">
+            {canEdit&&<button type="button" className="inv-button secondary" onClick={openIssue}><AlertTriangle size={17} aria-hidden="true"/> Reportar problema</button>}
+            <button type="button" className="inv-button secondary" onClick={exportBackup} disabled={exporting}><Download size={17} aria-hidden="true"/> {exporting?"Preparando respaldo…":"Descargar respaldo"}</button>
+            {canEdit&&<><label className="inv-button secondary upload-button"><FileUp size={17} aria-hidden="true"/> Restaurar archivo<input type="file" aria-label="Restaurar archivo" accept="application/json,.json" onChange={restoreBackup} disabled={saving}/></label>
+            <button type="button" className="inv-button secondary" disabled={saving} onClick={restoreLocal}>Recuperar respaldo local</button></>}
+          </div>
+        </details>
+        {canEdit&&<button className="inv-button primary ips-page-button" type="button" onClick={()=>setAddChoiceOpen(true)}><Plus size={18} aria-hidden="true"/> Agregar cuentas</button>}
       </div>
     </header>
+    {notice&&<div className="inventory-notice" role="status">{notice}</div>}
 
-    <div className="inventory-storage-note"><AlertTriangle size={17} /><span>{loading ? "Conectando con Supabase…" : connectionError ? "Supabase no está disponible; se muestra el respaldo local si existe. Los cambios no se guardarán hasta restablecer la conexión." : "Los accesos se guardan aparte en Supabase y solo se entregan al personal autorizado al registrar una venta. No se incluyen en respaldos descargables."}</span></div>
-    
-    {notice && <div className="inventory-notice" role="status">{notice}</div>}
+    {!browsing&&<>
+      <div className="ips-overview-bar">
+        <form className="inventory-search" role="search" onSubmit={submitSearch}>
+          <Search size={18} aria-hidden="true"/><input aria-label="Buscar plataforma o cuenta" placeholder="Buscar plataforma o cuenta" maxLength={500} value={query} onChange={event=>setQuery(event.target.value)}/>
+          <button type="submit" className="ips-search-submit">Buscar</button>
+        </form>
+        <button type="button" className="inv-button secondary" onClick={()=>openInventory()}><List size={17} aria-hidden="true"/> Ver inventario completo</button>
+      </div>
+      <InventoryPlatforms summaries={summary.rows} totals={totals} loading={loadingSummary} error={summaryCurrent?summary.error:""} onRetry={refreshInventory}
+        onPlatform={openInventory} onExpired={()=>openInventory("all","expired")}/>
+    </>}
 
-    <section className="inventory-stats">
-      <Stat icon={<Boxes size={19} />} label="Cuentas registradas" value={accounts.length} tone="blue" />
-      <Stat icon={<CalendarDays size={19} />} label="Vencen en 7 días" value={stats.soon} tone="amber" />
-      <Stat icon={<AlertTriangle size={19} />} label="Vencidas" value={stats.expired} tone="red" />
-      <Stat icon={<UserRound size={19} />} label="Asignaciones a clientes" value={stats.assigned} tone="green" />
-    </section>
-
-    <section className="inventory-panel" aria-labelledby="inventory-list-title">
+    {browsing&&<section className="inventory-panel" aria-labelledby="inventory-list-title" aria-busy={loadingPage}>
       <div className="inventory-list-heading">
         <div>
-          <h2 id="inventory-list-title" tabIndex={-1}>{isExpiredView ? "Cuentas vencidas" : "Todas las cuentas"}</h2>
-          <p>{isExpiredView ? "Revisa las cuentas vencidas y registra las renovaciones hechas con tu proveedor." : "Consulta el inventario completo o revisa las cuentas vencidas."}</p>
-        </div>
-        <div className="inventory-view-switch" role="group" aria-label="Vista de inventario">
-          <button className="inv-button secondary" type="button" aria-pressed={!isExpiredView} onClick={() => selectInventoryView("all")}>Todas</button>
-          <button className="inv-button secondary" type="button" aria-pressed={isExpiredView} onClick={() => selectInventoryView("expired")}><AlertTriangle size={16} aria-hidden="true" /> Cuentas vencidas <span className="inventory-view-count">{stats.expired}</span></button>
+          <button type="button" className="ips-list-shortcut" onClick={openPlatforms}><ArrowLeft size={15} aria-hidden="true"/> Volver a plataformas</button>
+          <h2 id="inventory-list-title" tabIndex={-1}>{isExpiredView?(serviceFilter==="all"?"Cuentas vencidas":`${serviceFilter} · Cuentas vencidas`):serviceFilter==="all"?"Todas las cuentas":serviceFilter}</h2>
+          <p>{isExpiredView?"Revisa y registra las renovaciones hechas con tu proveedor.":"Los resultados se consultan de 20 en 20."}</p>
         </div>
       </div>
       <div className="inventory-toolbar">
-        <label className="inventory-search"><Search size={18} /><input aria-label="Buscar inventario" placeholder="Buscar cuenta, proveedor, cliente, correo o contraseña" maxLength={500} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <form className="ips-search-form" role="search" onSubmit={submitSearch}>
+          <label className="inventory-search"><Search size={18} aria-hidden="true"/><input aria-label="Buscar inventario" placeholder={canEdit?"Cuenta, proveedor, cliente, correo o contraseña":"Cuenta, proveedor o cliente"} maxLength={500} value={query} onChange={event=>setQuery(event.target.value)}/></label>
+          <button type="submit" className="inv-button secondary">Buscar</button>
+        </form>
         <div className="inventory-filters">
-          <label><span>Servicio</span><select value={serviceFilter} onChange={(event) => setServiceFilter(event.target.value)}><option value="all">Todos</option>{SERVICES.map((item) => <option key={item}>{item}</option>)}</select></label>
-          {!isExpiredView && <label><span>Estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Todos</option><option value="active">Vigentes</option><option value="soon">Por vencer</option><option value="expired">Vencidas</option><option value="suspended">Suspendidas</option><option value="unassigned">Sin asignar</option></select></label>}
+          <label><span>Plataforma</span><select value={serviceFilter} onChange={event=>{setServiceFilter(event.target.value);setPage(1);}}><option value="all">Todas</option>{services.map(item=><option key={item}>{item}</option>)}</select></label>
+          <label><span>Estado</span><select value={statusFilter} onChange={event=>{setStatusFilter(event.target.value);setPage(1);}}><option value="all">Todos</option><option value="active">Vigentes</option><option value="soon">Por vencer</option><option value="expired">Vencidas</option><option value="suspended">Suspendidas</option><option value="unassigned">Sin asignar</option></select></label>
         </div>
       </div>
-      {credentialSearchStatus === "searching" && <p className="inventory-search-status" role="status">Buscando también en correos y contraseñas guardados…</p>}
-      {credentialSearchStatus === "error" && <p className="inventory-search-status error" role="status">No se pudieron buscar las credenciales guardadas. Verifica tu permiso de inventario e inténtalo de nuevo.</p>}
-
-      <div className="inventory-table-wrap">
+      {loadingPage&&<div className="ips-state" role="status">Cargando cuentas…</div>}
+      {pageError&&<div className="ips-state" role="alert"><strong>No se pudo consultar el inventario</strong><p>{pageError}</p><button type="button" className="inv-button secondary" onClick={refreshInventory}>Reintentar</button></div>}
+      {!loadingPage&&!pageError&&accounts.length>0&&      <div className="inventory-table-wrap">
         <table className="inventory-table">
           <thead><tr><th>Cuenta / servicio</th><th>Proveedor</th><th>Vencimiento</th><th>Duración</th><th>Clientes</th><th>Costo</th><th></th></tr></thead>
-          <tbody>{visible.map((row) => {
+          <tbody>{accounts.map((row) => {
             const status = inventoryStatus(row, row.expirationDate);
             return <tr key={row.id}>
-              <td><div className="inventory-account"><span className="service-mark">{row.service.slice(0, 1)}</span><span><strong>{assignmentStatuses?.[row.id]?.accountUsername || "Sin correo o usuario guardado"}</strong><small>{row.service}{row.operationalStatus === "reported" ? " · Con reporte" : row.operationalStatus === "replaced" ? " · Reemplazada" : ""}</small></span></div></td>
+              <td><div className="inventory-account"><span className="service-mark">{row.service.slice(0, 1)}</span><span><strong>{row.accountUsername || row.accountLabel}</strong><small>{row.service}{row.operationalStatus === "reported" ? " · Con reporte" : row.operationalStatus === "replaced" ? " · Reemplazada" : ""}</small></span></div></td>
               <td>{row.provider}</td>
               <td><span className={`expiry-pill ${status.key}`}>{status.label}</span><small className="table-date">{dateLabel(row.expirationDate)}</small></td>
               <td>{row.duration} {UNITS[row.unit] || "meses"}</td>
               <td>{row.assignedClients?.length ? <div className="customer-list">{row.assignedClients.map((name, index) => <span key={`${name}-${index}`}>{name}</span>)}</div> : <span className="unassigned-label">Sin asignar</span>}</td>
               <td>{row.cost === "" || row.cost == null ? "—" : new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(row.cost))}</td>
-              <td><div className="row-actions">{canEdit && <>{row.operationalStatus === "available" && status.key !== "expired" && <button className={`assign-account-button${assignmentStatuses?.[row.id]?.occupied ? " occupied" : ""}`} type="button" onClick={() => !assignmentStatuses?.[row.id]?.occupied && openAssignment(row)} disabled={assignmentStatuses === null || Boolean(assignmentStatuses?.[row.id]?.occupied)} title={assignmentStatuses?.[row.id]?.occupied ? "Esta cuenta ya está ocupada" : "Asignar a un cliente"}>{assignmentStatuses === null ? "Cargando…" : assignmentStatuses?.[row.id]?.occupied ? "Ocupada" : "Asignar"}</button>}{status.key === "expired" && row.operationalStatus === "available" && <button className="renew-account-button" type="button" disabled={connectionError} onClick={(event) => openRenewal(row, event.currentTarget)}>Renovar</button>}{isExpiredView && row.operationalStatus === "reported" && <span className="unassigned-label">Resuelve el reporte primero</span>}<button type="button" onClick={() => openEdit(row)}>Editar</button><button className="delete-row" type="button" aria-label={`Eliminar ${row.accountLabel}`} onClick={() => remove(row)}><Trash2 size={16} /></button></>}</div></td>
+              <td><div className="row-actions">{canEdit && <>{row.operationalStatus === "available" && status.key !== "expired" && <button className={`assign-account-button${row.occupied?" occupied":""}`} type="button" onClick={()=>openAssignment(row)} disabled={row.occupied} title={row.occupied?"Esta cuenta ya está ocupada":"Asignar a un cliente"}>{row.occupied?"Ocupada":"Asignar"}</button>}{status.key === "expired" && row.operationalStatus === "available" && <button className="renew-account-button" type="button" onClick={(event) => openRenewal(row, event.currentTarget)}>Renovar</button>}{isExpiredView && row.operationalStatus === "reported" && <span className="unassigned-label">Resuelve el reporte primero</span>}<button type="button" onClick={() => openEdit(row)}>Editar</button><button className="delete-row" type="button" aria-label={`Eliminar ${row.accountLabel}`} onClick={() => remove(row)}><Trash2 size={16} /></button></>}</div></td>
             </tr>;
           })}</tbody>
         </table>
-        {!loading && isExpiredView && !visible.length && <div className="inventory-empty"><span className="empty-icon"><CalendarDays size={25} /></span><h2>{stats.expired ? "No hay coincidencias" : "No hay cuentas vencidas"}</h2><p>{stats.expired ? "Prueba con otra búsqueda o plataforma." : "Aquí aparecerán las cuentas cuando termine su vigencia."}</p></div>}
-        {!loading && !isExpiredView && !visible.length && <div className="inventory-empty"><span className="empty-icon"><Boxes size={25} /></span><h2>{accounts.length ? "No hay coincidencias" : "Tu inventario empieza aquí"}</h2><p>{accounts.length ? "Prueba con otra búsqueda o filtro." : "Registra una cuenta para controlar su proveedor, vencimiento y clientes."}</p>{!accounts.length && canEdit && <button className="inv-button primary" onClick={() => setAddChoiceOpen(true)}><Plus size={18} /> Agregar cuentas</button>}</div>}
-      </div>
-      <footer className="inventory-footer"><span>{visible.length} de {isExpiredView ? stats.expired : accounts.length} cuentas</span><span>Vencimiento calculado desde fecha de compra + duración.</span></footer>
-    </section>
+      </div>}
+      {!loadingPage&&!pageError&&!accounts.length&&<div className="inventory-empty"><span className="empty-icon"><Boxes size={25} aria-hidden="true"/></span><h2>{isExpiredView&&!submittedQuery?"No hay cuentas vencidas":"No hay coincidencias"}</h2><p>Prueba con otra búsqueda, plataforma o estado.</p></div>}
+      {!loadingPage&&!pageError&&totalMatches>0&&<footer className="inventory-footer"><span>{(page-1)*PAGE_SIZE+1}–{Math.min(page*PAGE_SIZE,totalMatches)} de {totalMatches} cuentas</span>
+        <nav className="ips-pagination" aria-label="Paginación de inventario">
+          <button type="button" className="inv-button secondary" disabled={page<=1} onClick={()=>setPage(current=>Math.max(1,current-1))}>Anterior</button>
+          <span>Página {page} de {lastPage}</span>
+          <button type="button" className="inv-button secondary" disabled={page>=lastPage} onClick={()=>setPage(current=>Math.min(lastPage,current+1))}>Siguiente</button>
+        </nav></footer>}
+    </section>}
+    <p className="ips-note">Los respaldos descargables no incluyen credenciales de las cuentas.</p>
 
     {renewal && <div className="inventory-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !renewalSaving) closeRenewal(); }}>
       <section className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-renewal-title" onKeyDown={(event) => { if (event.key === "Escape" && !renewalSaving) closeRenewal(); }}>
         <header className="modal-heading"><div><p className="inventory-eyebrow">VIGENCIA DE INVENTARIO</p><h2 id="inventory-renewal-title">Renovar cuenta</h2></div><button type="button" className="modal-close" aria-label="Cerrar" disabled={renewalSaving} onClick={() => closeRenewal()}><X size={20} /></button></header>
         <form className="inventory-form" onSubmit={saveRenewal}>
-          <p className="assignment-account-summary span-two"><strong>{renewal.row.service} · {assignmentStatuses?.[renewal.row.id]?.accountUsername || renewal.row.accountLabel}</strong><span>{renewal.row.provider} · Venció el {dateLabel(renewal.row.expirationDate)}</span></p>
+          <p className="assignment-account-summary span-two"><strong>{renewal.row.service} · {renewal.row.accountUsername || renewal.row.accountLabel}</strong><span>{renewal.row.provider} · Venció el {dateLabel(renewal.row.expirationDate)}</span></p>
           <label>Fecha de inicio del nuevo ciclo<input type="date" value={renewal.startsOn} max={today()} disabled={renewalSaving} onChange={(event) => { setRenewal({ ...renewal, startsOn: event.target.value }); setRenewalNotice(""); }} required autoFocus /></label>
           <label>Nuevo vencimiento<input value={renewalEnd ? dateLabel(renewalEnd) : ""} readOnly /></label>
           {!canSaveRenewal && <p className="form-notice span-two">Elige una fecha que no sea futura y cuyo nuevo ciclo siga vigente.</p>}
@@ -760,7 +740,11 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
         <header className="modal-heading"><div><p className="inventory-eyebrow">INCIDENCIA DE CUENTA</p><h2 id="inventory-issue-title">Reportar un problema</h2></div><button type="button" className="modal-close" aria-label="Cerrar" onClick={() => !issueSaving && setIssueOpen(false)}><X size={20} /></button></header>
         <form className="inventory-form" onSubmit={reportIssue}>
           <label className="span-two">Buscar cuenta<input value={issueSearch} onChange={(event) => { setIssueSearch(event.target.value); setIssueAccountId(""); }} placeholder="Servicio, identificador o proveedor" autoFocus /></label>
-          <label className="span-two">Selecciona la cuenta<select value={issueAccountId} onChange={(event) => setIssueAccountId(event.target.value)} required><option value="">Elige una cuenta disponible</option>{rows.filter((row) => row.operationalStatus === "available" && `${row.service} ${row.accountLabel} ${row.provider}`.toLocaleLowerCase("es-MX").includes(issueSearch.trim().toLocaleLowerCase("es-MX"))).map((row) => <option key={row.id} value={row.id}>{row.service} · {row.accountLabel} · {row.provider}</option>)}</select></label>
+          <label className="span-two">Selecciona la cuenta<select value={issueAccountId} onChange={(event) => setIssueAccountId(event.target.value)} disabled={!issueQueryReady||!issueResults.rows.length} required>
+            <option value="">{issueQueryReady?"Elige una cuenta disponible":"Buscando cuentas…"}</option>{issueQueryReady&&issueResults.rows.map(row=><option key={row.id} value={row.id}>{row.service} · {row.account_username||row.account_label} · {row.provider}</option>)}
+          </select></label>
+          {issueQueryReady&&issueResults.error&&<p className="form-notice span-two" role="alert">{issueResults.error}</p>}
+          {issueQueryReady&&issueResults.total>PAGE_SIZE&&<small className="span-two">Mostrando las primeras 20 cuentas. Afina la búsqueda para localizar otra.</small>}
           <label className="span-two">¿Qué problema presenta?<textarea value={issueDescription} onChange={(event) => setIssueDescription(event.target.value)} minLength={3} maxLength={1000} rows="4" placeholder="Ej.: contraseña rechazada, cuenta suspendida, perfil sin acceso…" required /></label>
           <small className="span-two">Al guardar, se retirará de nuevas ventas y de la tienda hasta que se reactive o reemplace.</small>
           <footer className="form-actions"><button className="inv-button secondary" type="button" onClick={() => setIssueOpen(false)} disabled={issueSaving}>Cancelar</button><button className="inv-button primary" type="submit" disabled={issueSaving || !issueAccountId || issueDescription.trim().length < 3}><AlertTriangle size={17} /> {issueSaving ? "Registrando…" : "Registrar problema"}</button></footer>
@@ -823,8 +807,4 @@ export default function Inventario({ userId, isSuperadmin = false, canViewAll = 
       </section>
     </div>}
   </main>;
-}
-
-function Stat({ icon, label, value, tone }) {
-  return <article className="inventory-stat"><span className={`stat-icon ${tone}`}>{icon}</span><span><small>{label}</small><strong>{value}</strong></span></article>;
 }
