@@ -72,3 +72,6 @@ h1,h2,h3,p { margin-top: 0; }
   overscroll-behavior-y: auto;
   -webkit-overflow-scrolling: touch;
 }
+
+[data-action-target] { scroll-margin-block-start: 16px; }
+[data-action-target]:focus-visible { outline: 2px solid #38bdf8; outline-offset: 4px; }

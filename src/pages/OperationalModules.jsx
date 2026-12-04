@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Boxes, Check, CircleDollarSign, Clock3, Copy, CreditCard, MessageCircle, Plus, Search, Truck, UserRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient";
+import { useActionFocus } from "../lib/actionFocus";
 import SalesCheckout from "./SalesCheckout";
 import NetflixManualShare from "./NetflixManualShare";
 import "./Operational.css";
@@ -15,9 +16,11 @@ const normalizeSearchText = (value) => String(value || "").trim().normalize("NFD
 const emptySupplierForm = (name = "") => ({ id: "", name, contact_name: "", phone: "", email: "", notes: "" });
 
 export function Suppliers({ userId, canEdit, canViewInventory, canViewSupplierPayments, canOpenInventory, canOpenPayments }) {
+  const reveal = useActionFocus();
   const [rows, setRows] = useState([]), [inventoryAccounts, setInventoryAccounts] = useState([]), [procedurePayments, setProcedurePayments] = useState([]);
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [error, setError] = useState(""), [query, setQuery] = useState("");
   const [form, setForm] = useState(null);
+  function showSupplierForm(value) { setForm(value); reveal("supplier-form-heading"); }
   const refresh = useCallback(async () => {
     setLoading(true);
     const [suppliers, inventory, payments] = await Promise.all([
@@ -96,12 +99,12 @@ export function Suppliers({ userId, canEdit, canViewInventory, canViewSupplierPa
     await refresh();
   }
 
-  return <ModuleShell eyebrow="RELACIONES COMERCIALES" title="Proveedores" subtitle="Controla el directorio, las cuentas de inventario y los pagos asociados." icon={<Truck/>} action={canEdit ? <button className="op-button" type="button" onClick={() => setForm(emptySupplierForm())}><Plus size={17}/> Nuevo proveedor</button> : null}>
+  return <ModuleShell eyebrow="RELACIONES COMERCIALES" title="Proveedores" subtitle="Controla el directorio, las cuentas de inventario y los pagos asociados." icon={<Truck/>} action={canEdit ? <button className="op-button" type="button" onClick={() => showSupplierForm(emptySupplierForm())}><Plus size={17}/> Nuevo proveedor</button> : null}>
     <div className="op-stats"><Metric icon={<Truck/>} label="Proveedores registrados" value={rows.length}/><Metric icon={<Check/>} label="Activos" value={rows.filter((row)=>row.active).length} tone="green"/><Metric icon={<Boxes/>} label="Cuentas con proveedor" value={canViewInventory?providerLinkedAccounts.length:"—"}/><Metric icon={<CircleDollarSign/>} label="Costo de inventario asociado" value={canViewInventory?money(inventoryCostTotal):"—"}/><Metric icon={<CreditCard/>} label="Pagado por trámites" value={canViewSupplierPayments?money(procedurePaymentTotal):"—"} tone="amber"/></div>
     {error && <p className="op-notice error">{error}</p>}
     <p className="supplier-flow-note">Los nombres de proveedor de Inventario aparecen aquí aunque todavía no estén en el directorio. Los pagos de trámites provienen de Pagos y conservan su efecto en la ganancia neta.</p>
     {canEdit && form && <form className="op-form supplier-form" onSubmit={save}>
-      <h2>{form.id ? "Editar proveedor" : "Registrar proveedor"}</h2>
+      <h2 id="supplier-form-heading" tabIndex={-1} data-action-target>{form.id ? "Editar proveedor" : "Registrar proveedor"}</h2>
       <div className="op-form-grid">
         <label>Empresa o proveedor<input style={field} required minLength={2} maxLength={120} value={form.name} onChange={(event)=>setForm({...form,name:event.target.value})}/></label>
         <label>Persona de contacto<input style={field} maxLength={120} value={form.contact_name} onChange={(event)=>setForm({...form,contact_name:event.target.value})}/></label>
@@ -118,7 +121,7 @@ export function Suppliers({ userId, canEdit, canViewInventory, canViewSupplierPa
           <td>{canViewInventory?`${supplier.inventoryCount} cuenta(s) · ${money(supplier.inventoryCost)}`:"—"}{supplier.missingInventoryCostCount>0&&<small>{supplier.missingInventoryCostCount} sin costo capturado</small>}</td>
           <td>{canViewSupplierPayments?`${money(supplier.procedurePaymentTotal)} · ${supplier.procedurePaymentCount} pago(s)`:"—"}{supplier.lastProcedurePayment&&<small>Último: {new Date(`${supplier.lastProcedurePayment}T12:00:00`).toLocaleDateString("es-MX")}</small>}</td>
           <td>{supplier.inventoryOnly?<span className="op-status soon">Por registrar</span>:<Status value={supplier.active?"active":"cancelled"}/>}</td>
-          {canEdit&&<td className="supplier-actions">{supplier.inventoryOnly?<button type="button" className="op-text-button" onClick={()=>setForm(emptySupplierForm(supplier.name))}>Agregar al directorio</button>:<><button type="button" className="op-text-button" onClick={()=>void toggleActive(supplier)}>{supplier.active?"Desactivar":"Activar"}</button><button type="button" className="op-text-button" onClick={()=>setForm({id:supplier.id,name:supplier.name,contact_name:supplier.contact_name||"",phone:supplier.phone||"",email:supplier.email||"",notes:supplier.notes||""})}>Editar</button></>}</td>}
+          {canEdit&&<td className="supplier-actions">{supplier.inventoryOnly?<button type="button" className="op-text-button" onClick={()=>showSupplierForm(emptySupplierForm(supplier.name))}>Agregar al directorio</button>:<><button type="button" className="op-text-button" onClick={()=>void toggleActive(supplier)}>{supplier.active?"Desactivar":"Activar"}</button><button type="button" className="op-text-button" onClick={()=>showSupplierForm({id:supplier.id,name:supplier.name,contact_name:supplier.contact_name||"",phone:supplier.phone||"",email:supplier.email||"",notes:supplier.notes||""})}>Editar</button></>}</td>}
         </tr>)}
       </tbody></table>
     </DataTable>
@@ -170,7 +173,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
   const [checkoutView,setCheckoutView]=useState("catalog");
   const [checkoutIssue,setCheckoutIssue]=useState("");
   const [catalogPrices,setCatalogPrices]=useState({rows:[],error:false});
-  const receiptHeading=useRef(null);
+  const reveal = useActionFocus();
   const operationRef=useRef(null);
   const submitting=useRef(false);
   const [loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[notice,setNotice]=useState(""),[query,setQuery]=useState("");
@@ -336,10 +339,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
       setAvailabilityVersion(version=>version+1);
       await refresh();
       setNotice(`La venta quedó registrada: ${data.deliveries.length} entrega(s), total ${money(data.total_amount)}.`);
-      requestAnimationFrame(()=>{
-        receiptHeading.current?.focus({preventScroll:true});
-        receiptHeading.current?.scrollIntoView({block:"start"});
-      });
+      reveal("sales-receipt-heading");
     } catch {
       setCheckoutIssue("No se pudo confirmar el registro. Reintenta la misma operación para evitar duplicados.");
     } finally {
@@ -353,7 +353,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
     setAvailabilityVersion(version=>version+1);
     await refresh();
     setNotice("La venta quedó registrada: sexta entrega manual de Netflix.");
-    requestAnimationFrame(()=>receiptHeading.current?.focus());
+    reveal("sales-receipt-heading");
   }
   return <ModuleShell eyebrow="ASIGNACIONES E INGRESOS" title="Ventas" subtitle="Registra perfiles y cuentas completas para un cliente en una sola operación." icon={<ArrowUpRight/>}>
     <div className="op-stats"><Metric icon={<ArrowUpRight/>} label="Entregas registradas" value={rows.length}/><Metric icon={<CircleDollarSign/>} label="Importe no cancelado" value={money(total)} tone="green"/><Metric icon={<Clock3/>} label="Pendientes de cobro" value={rows.filter(r=>r.status==="pending").length} tone="amber"/></div>
@@ -382,7 +382,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
     view={checkoutView} onView={setCheckoutView} availabilityVersion={availabilityVersion}/>}
     {canEdit&&<NetflixManualShare key={selectedClient?.id||"no-client"} client={clientMode==="existing"?selectedClient:null}
       disabled={saving} onSaved={onManualSharedSale} suggestedPrice={prices.get("netflix")?.profile||""}/>}
-    {delivery&&<section className="sales-delivery-card"><header><div><span className="op-status active">Venta registrada</span><h2 ref={receiptHeading} tabIndex={-1}>Accesos para {delivery.deliveries[0].client_name}</h2><p>{delivery.deliveries.length} entrega(s) · {money(delivery.total_amount)}</p>{delivery.deliveries.some(item=>item.is_manual_shared_profile)&&<small>Registro interno: perfil compartido.</small>}</div></header><pre>{accessMessage}</pre>{copyNotice&&<small>{copyNotice}</small>}<div className="sales-delivery-actions"><button type="button" className="op-button" onClick={copyAccess}><Copy size={16}/> Copiar accesos</button>{whatsappLink?<a className="op-button secondary" href={whatsappLink} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Enviar por WhatsApp</a>:<small>Agrega un teléfono de WhatsApp para abrir el mensaje al cliente.</small>}</div><small>WhatsApp abrirá un solo mensaje con todos los accesos para que lo revises y lo envíes.</small></section>}
+    {delivery&&<section className="sales-delivery-card"><header><div><span className="op-status active">Venta registrada</span><h2 id="sales-receipt-heading" tabIndex={-1} data-action-target>Accesos para {delivery.deliveries[0].client_name}</h2><p>{delivery.deliveries.length} entrega(s) · {money(delivery.total_amount)}</p>{delivery.deliveries.some(item=>item.is_manual_shared_profile)&&<small>Registro interno: perfil compartido.</small>}</div></header><pre>{accessMessage}</pre>{copyNotice&&<small>{copyNotice}</small>}<div className="sales-delivery-actions"><button type="button" className="op-button" onClick={copyAccess}><Copy size={16}/> Copiar accesos</button>{whatsappLink?<a className="op-button secondary" href={whatsappLink} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Enviar por WhatsApp</a>:<small>Agrega un teléfono de WhatsApp para abrir el mensaje al cliente.</small>}</div><small>WhatsApp abrirá un solo mensaje con todos los accesos para que lo revises y lo envíes.</small></section>}
     {cancelTarget && <section className="op-form" role="alertdialog" aria-labelledby="cancel-sale-title" ref={focusCancelSection} tabIndex={-1}>
       <h2 id="cancel-sale-title">¿Eliminar esta venta?</h2>
       <p>{cancelTarget.client_name} · {cancelTarget.service} · {money(cancelTarget.amount)} · {new Date(cancelTarget.sale_date + "T12:00:00").toLocaleDateString("es-MX")}</p>

@@ -6,6 +6,7 @@ import {
   ShoppingBag, ShoppingCart, UserRound, WalletCards, X
 } from "lucide-react";
 import { supabase, supabasePreviewConfigMissing } from "../lib/supabaseClient";
+import { useActionFocus } from "../lib/actionFocus";
 import PendingStoreEmail from "./PendingStoreEmail";
 import { accessStore, readPendingEmail, rememberPendingEmail, storeAuthError } from "../lib/storefrontAuth";
 import "./Portal.css";
@@ -93,7 +94,7 @@ export default function Portal() {
     let active = true;
     async function load() {
       if (!session?.user?.id) { setLoading(false); return; }
-      setLoading(true); setError(""); setNotice("");
+      setLoading(true); setError("");
       try {
         const { data: access, error: accessError } = await supabase.from("user_access").select("role").eq("user_id", session.user.id).maybeSingle();
         if (accessError) throw new Error("No se pudo comprobar tu acceso al portal. Actualiza la página para reintentar.");
@@ -175,11 +176,15 @@ export default function Portal() {
   }, [purchases, wallet, renewals]);
   const cartTotal = useMemo(() => cart.reduce((sum, item) => sum + Number(item.price || 0) * item.quantity, 0), [cart]);
 
+  const reveal = useActionFocus(!loading);
+
   function success(text) { setNotice(text); setError(""); }
   function fail(text) { setError(text); setNotice(""); }
-  function refresh() { setRefreshKey((value) => value + 1); }
-  function navigate(id) {
-    setSection(id); setError(""); setNotice("");
+  function refresh() { setLoading(true); setRefreshKey((value) => value + 1); }
+  function navigate(id, destination = id === "catalog" ? "portal-catalog-heading" : "portal-page-heading", keepNotice = false) {
+    setSection(id); setError("");
+    if (!keepNotice) setNotice("");
+    reveal(destination);
     window.history.replaceState({}, "", "/tienda");
     document.querySelector(".portal-sidebar")?.classList.remove("mobile-open");
   }
@@ -188,7 +193,7 @@ export default function Portal() {
     setAdminTab(tab);
     window.history.replaceState({}, "", "/tienda/admin" + (tab === "overview" ? "" : "?modulo=" + tab));
     document.querySelector(".portal-sidebar")?.classList.remove("mobile-open");
-    window.scrollTo(0, 0);
+    reveal("portal-page-heading");
   }
 
   async function submitAuth(event) {
@@ -273,8 +278,8 @@ export default function Portal() {
       try { window.sessionStorage.removeItem(requestKey); } catch { /* Storage is optional. */ }
       if (lines === cart) setCart([]);
       success("Compra completada: " + (result?.purchase_count || receipts.length) + " producto(s), " + cash(result?.total) + ". Revisa “Mis productos”.");
-      setSection("products"); refresh();
-    } catch (purchaseError) { fail(purchaseError.message || "No se pudo completar la compra. El lote no se cargó."); }
+      navigate("products", "portal-action-success", true); refresh();
+    } catch (purchaseError) { fail(purchaseError.message || "No se pudo completar la compra. El lote no se cargó."); reveal("portal-action-error"); }
     finally { setBusy(""); }
   }
 
@@ -287,6 +292,7 @@ export default function Portal() {
     try {
       const receipt = await rpc("get_store_purchase", { p_sale_id: saleId });
       setReceiptBySale((current) => Object.assign({}, current, { [saleId]: Object.assign({}, receipt, { loaded: true }) }));
+      reveal("portal-access-" + saleId);
     } catch (receiptError) { fail(receiptError.message || "No se pudo cargar el acceso."); }
     finally { setBusy(""); }
   }
@@ -300,7 +306,7 @@ export default function Portal() {
       const amount = Number(topUp.amount);
       if (!Number.isFinite(amount) || amount <= 0 || amount > 999999999.99 || Math.round(amount * 100) !== amount * 100) throw new Error("Escribe un importe positivo con hasta dos decimales.");
       await rpc("request_store_wallet", { p_kind: "balance", p_amount: amount, p_request_id: requestId(), p_notes: topUp.notes.trim() });
-      setTopUp({ amount: "", notes: "" }); success("Solicitud enviada. Administración revisará el depósito antes de acreditar el saldo."); refresh();
+      setTopUp({ amount: "", notes: "" }); success("Solicitud enviada. Administración revisará el depósito antes de acreditar el saldo."); reveal("portal-action-success"); refresh();
     } catch (topupError) { fail(topupError.message || "No se pudo enviar la solicitud."); }
     finally { setBusy(""); }
   }
@@ -317,7 +323,7 @@ export default function Portal() {
     setBusy("report");
     try {
       await rpc("report_store_account", { p_assignment_id: reportDraft.assignment_id, p_problem: reportDraft.problem, p_details: reportDraft.details.trim(), p_request_id: requestId() });
-      setReportDraft(null); success("Reporte enviado. Aquí podrás consultar su seguimiento."); refresh();
+      setReportDraft(null); success("Reporte enviado. Aquí podrás consultar su seguimiento."); reveal("portal-action-success"); refresh();
     } catch (reportError) { fail(reportError.message || "No se pudo enviar el reporte."); }
     finally { setBusy(""); }
   }
@@ -326,7 +332,7 @@ export default function Portal() {
     setBusy("renewal");
     try {
       await rpc("request_store_renewal", { p_assignment_id: renewalDraft.assignment_id, p_request_id: requestId(), p_notes: renewalDraft.notes.trim() });
-      setRenewalDraft(null); success("Solicitud de renovación enviada para revisión."); refresh();
+      setRenewalDraft(null); success("Solicitud de renovación enviada para revisión."); reveal("portal-action-success"); refresh();
     } catch (renewalError) { fail(renewalError.message || "No se pudo enviar la solicitud."); }
     finally { setBusy(""); }
   }
@@ -339,6 +345,7 @@ export default function Portal() {
   }
   async function inspectCustomer(customer) {
     setSelectedCustomer(customer); setCustomerWallet(null); setCustomerPrices([]);
+    reveal("portal-customer-details");
     setCreditLimitDraft(String(customer.credit_limit || ""));
     try {
       const values = await Promise.all([
@@ -441,8 +448,8 @@ export default function Portal() {
     <div className="portal-main">
       {!viewingCatalog && <header className="portal-topbar"><div><span className="portal-topbar-kicker">CORPORATIVO DIGITAL</span><strong>{isAdmin ? "Administración de la tienda" : "Portal de clientes y distribuidores"}</strong></div><div className="portal-topbar-actions"><button className="portal-icon-button" title="Actualizar" aria-label="Actualizar" onClick={refresh}><RefreshCw size={17} /></button><button className="portal-mobile-menu" aria-label="Mostrar navegación" onClick={() => document.querySelector(".portal-sidebar")?.classList.toggle("mobile-open")}><Menu size={20} /></button><span className="portal-user-email">{session.user.email}</span></div></header>}
       <div className="portal-content">
-        {error && <p className="portal-banner error" role="alert"><CircleAlert size={17} />{error}<button onClick={() => setError("")} aria-label="Cerrar aviso"><X size={15} /></button></p>}
-        {notice && <p className="portal-banner success" role="status"><Check size={17} />{notice}<button onClick={() => setNotice("")} aria-label="Cerrar aviso"><X size={15} /></button></p>}
+        {error && <p id="portal-action-error" tabIndex={-1} data-action-target className="portal-banner error" role="alert"><CircleAlert size={17} />{error}<button onClick={() => setError("")} aria-label="Cerrar aviso"><X size={15} /></button></p>}
+        {notice && <p id="portal-action-success" tabIndex={-1} data-action-target className="portal-banner success" role="status"><Check size={17} />{notice}<button onClick={() => setNotice("")} aria-label="Cerrar aviso"><X size={15} /></button></p>}
         {isAdmin ? <AdminPanel
           tab={adminTab} setTab={navigateAdmin} failures={adminFailures} onRetry={refresh}
           busy={busy} customers={adminData.customers} walletRequests={adminData.walletRequests}
@@ -509,7 +516,7 @@ function AuthScreen({ mode, form, setForm, message, error, busy, configurationMi
 }
 
 function PageHeader({ eyebrow, title, description, action }) {
-  return <header className="portal-page-heading"><div><span className="portal-eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>{action}</header>;
+  return <header className="portal-page-heading"><div><span className="portal-eyebrow">{eyebrow}</span><h1 id="portal-page-heading" tabIndex={-1} data-action-target>{title}</h1><p>{description}</p></div>{action}</header>;
 }
 
 function CustomerArea(p) {
@@ -546,12 +553,7 @@ function HomePage(p) {
   const expiring = p.notifications.expiring;
   const upcoming = [...expiring].sort((a, b) => String(a.expires_on || "").localeCompare(String(b.expires_on || ""))).slice(0, 3);
   function openTopUp() {
-    p.navigate("wallet");
-    requestAnimationFrame(() => {
-      const heading = document.getElementById("portal-wallet-topup");
-      heading?.focus({ preventScroll: true });
-      heading?.scrollIntoView({ block: "start" });
-    });
+    p.navigate("wallet", "portal-wallet-topup");
   }
   return <div className="portal-dashboard portal-wallet-home">
     <PageHeader eyebrow="TU CUENTA" title={`Hola, ${firstName}`} description="Tu saldo, tus compras y tus vigencias en un solo lugar." />
@@ -599,7 +601,7 @@ function HomePage(p) {
 
 function CatalogPage(p) {
   return <div><CatalogShowcase items={p.catalog} cart={p.cart} addToCart={p.addToCart} busy={p.busy === "purchase"} supportUrl={p.supportUrl} />
-    <section className="portal-panel portal-cart" id="portal-cart"><header><div><span className="portal-eyebrow">PEDIDO</span><h2>Tu carrito</h2></div><span className="portal-muted">{p.cart.reduce((sum, line) => sum + line.quantity, 0)} productos</span></header>
+    <section className="portal-panel portal-cart" id="portal-cart"><header><div><span className="portal-eyebrow">PEDIDO</span><h2 id="portal-cart-heading" tabIndex={-1} data-action-target>Tu carrito</h2></div><span className="portal-muted">{p.cart.reduce((sum, line) => sum + line.quantity, 0)} productos</span></header>
       {p.cart.length ? <div className="portal-cart-body"><div className="portal-cart-lines">{p.cart.map((line) => <div className="portal-cart-line" key={line.key}><div><strong>{line.title}</strong><small>{line.delivery_type === "whatsapp" ? "Entrega por WhatsApp" : line.delivery_type === "profile" ? "Perfil" : "Cuenta completa"} · {cash(line.price)} c/u</small></div><div className="portal-quantity"><button aria-label="Restar" onClick={() => line.quantity > 1 ? p.changeQuantity(line.key, line.quantity - 1) : p.remove(line.key)}>−</button><span>{line.quantity}</span><button aria-label="Sumar" disabled={line.quantity >= line.stock} onClick={() => p.changeQuantity(line.key, line.quantity + 1)}>+</button></div><strong>{cash(line.price * line.quantity)}</strong><button className="portal-remove-button" aria-label="Quitar del lote" onClick={() => p.remove(line.key)}><X size={16} /></button></div>)}</div>
         <div className="portal-cart-checkout"><div><span>Total estimado</span><strong>{cash(p.cartTotal)}</strong><small>Se vuelve a comprobar al comprar.</small></div><label className="portal-payment-select">Forma de pago<select value={p.paymentMethod} onChange={(e) => p.setPaymentMethod(e.target.value)}><option value="balance">Saldo prepago · {cash(p.wallet?.balance)}</option>{p.wallet?.credit_enabled && Number(p.wallet.credit_available) > 0 && <option value="credit">Acuerdo especial · disponible {cash(p.wallet.credit_available)}</option>}</select></label><button className="portal-primary-button" disabled={p.busy === "purchase" || (p.paymentMethod === "balance" && Number(p.wallet?.balance || 0) < p.cartTotal)} onClick={() => p.checkout()}>{p.busy === "purchase" ? "Procesando lote…" : "Confirmar compra"}<ArrowRight size={16} /></button></div>
       </div> : <Empty text="Agrega una plataforma para preparar tu pedido." />}
@@ -611,7 +613,7 @@ function WalletPage(p) {
   const wallet = p.wallet || {};
   return <div><PageHeader eyebrow="SALDO Y MOVIMIENTOS" title="Mi monedero" description="Solicita una recarga y administración acreditará el saldo cuando verifique el depósito." />
     <div className="portal-wallet-layout"><section className="portal-wallet-balance"><span className="portal-wallet-symbol"><WalletCards size={22} /></span><small>Saldo disponible</small><strong>{cash(wallet.balance)}</strong><p>Tu saldo es prepago y no puede quedar negativo.</p>{wallet.credit_enabled && Number(wallet.credit_available) > 0 && <div className="portal-credit-note"><BadgeCheck size={15} />Acuerdo especial disponible: {cash(wallet.credit_available)}</div>}</section>
-      <section className="portal-panel"><header><div><span className="portal-eyebrow">SOLICITAR RECARGA</span><h2 id="portal-wallet-topup" tabIndex={-1}>Agregar saldo</h2></div></header><form className="portal-form" onSubmit={p.sendTopUp}><label>Importe en MXN<input type="number" min="1" max="999999999.99" step="0.01" required value={p.topUp.amount} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { amount: e.target.value }))} placeholder="500.00" /></label><label>Referencia o nota de transferencia<textarea rows="3" maxLength="1000" value={p.topUp.notes} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { notes: e.target.value }))} placeholder="Banco, fecha y últimos dígitos de la referencia" /></label><button className="portal-primary-button" disabled={p.busy === "topup"}>{p.busy === "topup" ? "Enviando…" : "Enviar solicitud"}<Send size={16} /></button></form></section>
+      <section className="portal-panel"><header><div><span className="portal-eyebrow">SOLICITAR RECARGA</span><h2 id="portal-wallet-topup" tabIndex={-1} data-action-target>Agregar saldo</h2></div></header><form className="portal-form" onSubmit={p.sendTopUp}><label>Importe en MXN<input type="number" min="1" max="999999999.99" step="0.01" required value={p.topUp.amount} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { amount: e.target.value }))} placeholder="500.00" /></label><label>Referencia o nota de transferencia<textarea rows="3" maxLength="1000" value={p.topUp.notes} onChange={(e) => p.setTopUp(Object.assign({}, p.topUp, { notes: e.target.value }))} placeholder="Banco, fecha y últimos dígitos de la referencia" /></label><button className="portal-primary-button" disabled={p.busy === "topup"}>{p.busy === "topup" ? "Enviando…" : "Enviar solicitud"}<Send size={16} /></button></form></section>
     </div>
     <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">LIBRO DE MOVIMIENTOS</span><h2>Actividad del monedero</h2></div><span className="portal-muted">{wallet.movements?.length || 0} movimientos</span></header>
       {wallet.movements?.length ? <div className="portal-table-wrap"><table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Referencia</th><th>Importe</th><th>Saldo después</th></tr></thead><tbody>{wallet.movements.map((entry) => <tr key={entry.id}><td>{date(entry.created_at)}</td><td>{movementNames[entry.kind] || entry.kind}</td><td>{entry.transfer_reference || "—"}</td><td className={entry.kind.startsWith("purchase") ? "negative" : "positive"}>{entry.kind.startsWith("purchase") ? "−" : "+"}{cash(entry.amount)}</td><td>{cash(entry.balance_after)}</td></tr>)}</tbody></table></div> : <Empty text="Aquí aparecerán las recargas y compras registradas." />}
@@ -640,7 +642,7 @@ function ProductsPage(p) {
         `Contraseña: ${receipt?.access_password || ""}`,
       ].join("\n");
       return <article className="portal-purchase-card" key={item.sale_id}><div className="portal-purchase-card-top"><span className="portal-product-logo">{(item.service || "P").slice(0, 1).toUpperCase()}</span><span className={"portal-status " + item.state}>{item.state === "active" ? "Activo" : item.state === "expiring" ? "Por vencer" : item.state === "expired" ? "Vencido" : item.state === "cancelled" ? "Cancelado" : "Inactivo"}</span></div><small>{item.service}</small><h2>{item.profile_name || (item.delivery_type === "full_account" ? "Cuenta completa" : "Perfil")}</h2><div className="portal-purchase-meta"><span><Clock3 size={14} />Vence {date(item.expires_on)}</span><span><CreditCard size={14} />{cash(item.amount)}</span></div>
-        {receipt?.loaded && <div className="portal-credentials">{item.delivery_type !== "full_account" && <p>Perfil asignado: <strong>{receipt.profile_name || item.profile_name || "Pendiente de asignación"}</strong></p>}{hasAccess ? <><div><span>Usuario / correo</span><strong>{receipt.access_username}</strong></div><div><span>Contraseña</span><strong>{receipt.access_password}</strong></div><button type="button" className="portal-copy-access" onClick={() => p.copy(copyText, "Acceso completo")}><Copy size={14} />Copiar acceso completo</button></> : <p>Los datos de acceso no están disponibles porque el producto venció o fue cerrado.</p>}</div>}
+        {receipt?.loaded && <div className="portal-credentials"><h3 id={"portal-access-" + item.sale_id} tabIndex={-1} data-action-target>Datos de acceso</h3>{item.delivery_type !== "full_account" && <p>Perfil asignado: <strong>{receipt.profile_name || item.profile_name || "Pendiente de asignación"}</strong></p>}{hasAccess ? <><div><span>Usuario / correo</span><strong>{receipt.access_username}</strong></div><div><span>Contraseña</span><strong>{receipt.access_password}</strong></div><button type="button" className="portal-copy-access" onClick={() => p.copy(copyText, "Acceso completo")}><Copy size={14} />Copiar acceso completo</button></> : <p>Los datos de acceso no están disponibles porque el producto venció o fue cerrado.</p>}</div>}
         <div className="portal-purchase-actions"><button className="portal-secondary-button small" disabled={p.busy === "receipt:" + item.sale_id} onClick={() => p.loadReceipt(item.sale_id)}>{receipt?.loaded ? "Ocultar acceso" : "Ver acceso"}<ChevronRight size={14} /></button>{item.assignment_id && item.state !== "cancelled" && <button className="portal-text-button" onClick={() => p.navigate(item.state === "active" || item.state === "expiring" ? "renewals" : "catalog")}>{item.state === "active" || item.state === "expiring" ? "Solicitar renovación" : "Volver a comprar"}<ArrowRight size={14} /></button>}</div>
       </article>;
     })}</div> : <Empty text="Aún no hay productos en tu historial." />}
@@ -734,7 +736,7 @@ function AdminLoadError({ text, onRetry }) {
 }
 
 function CustomerAdmin(p) {
-  return <section className="portal-panel portal-customer-detail"><header><div><span className="portal-eyebrow">CLIENTE SELECCIONADO</span><h2>{p.customer.full_name}</h2><p>{p.customer.email}</p></div><span className={"portal-tier-badge " + (p.customer.tier === "reseller" ? "reseller" : "")}>{p.customer.tier === "reseller" ? "Distribuidor" : "Cliente"}</span></header>
+  return <section className="portal-panel portal-customer-detail"><header><div><span className="portal-eyebrow">CLIENTE SELECCIONADO</span><h2 id="portal-customer-details" tabIndex={-1} data-action-target>{p.customer.full_name}</h2><p>{p.customer.email}</p></div><span className={"portal-tier-badge " + (p.customer.tier === "reseller" ? "reseller" : "")}>{p.customer.tier === "reseller" ? "Distribuidor" : "Cliente"}</span></header>
     <div className="portal-mini-stats"><div><small>Saldo</small><strong>{cash(p.wallet?.balance ?? p.customer.balance)}</strong></div><div><small>Compras</small><strong>{p.customer.purchase_count || 0}</strong></div><div><small>Total vendido</small><strong>{cash(p.customer.sales_total)}</strong></div></div>
     {p.customer.full_name?.trim().toLowerCase() === "genderson" && <div className="portal-credit-exception"><span><BadgeCheck size={17} />Acuerdo especial de Genderson</span>{!p.customer.genderson_verified ? <><p>Primero vincula esta cuenta con el registro interno existente y verifica la identidad de Genderson.</p><button className="portal-secondary-button small" disabled={p.busy === "genderson-link:" + p.customer.user_id} onClick={() => p.onGendersonLink(p.customer)}>{p.busy === "genderson-link:" + p.customer.user_id ? "Verificando…" : "Vincular perfil interno"}</button></> : <><p>El perfil está vinculado al registro interno de Genderson. El crédito requiere autorización y un límite administrado.</p><button className="portal-secondary-button small" disabled={p.busy === "credit:" + p.customer.user_id} onClick={() => p.onCredit(p.customer, !p.customer.credit_exception)}>{p.customer.credit_exception ? "Desactivar excepción" : "Conservar acuerdo especial"}</button>{p.customer.credit_exception && <><small>Límite: {cash(p.customer.credit_limit)} · usado: {cash(p.customer.credit_used)}</small><label className="portal-credit-limit">Límite acordado en MXN<input type="number" min="0" max="999999999999.99" step="0.01" value={p.creditLimitDraft} onChange={(event) => p.setCreditLimitDraft(event.target.value)} /></label><button className="portal-secondary-button small" disabled={p.busy === "credit-limit:" + p.customer.user_id} onClick={() => p.onCreditLimit(p.customer)}>{p.busy === "credit-limit:" + p.customer.user_id ? "Guardando…" : "Guardar límite"}</button></>}</>}</div>}
     <div className="portal-custom-prices"><div><span className="portal-eyebrow">PRECIOS POR CLIENTE</span><p>Un precio vacío conserva el precio del nivel asignado.</p></div>{p.catalogUnavailable ? <AdminLoadError onRetry={p.onRetry} text="No se pudo cargar el catálogo para editar precios personalizados." /> : p.catalog.length ? p.catalog.map((item) => <div className="portal-custom-price-row" key={item.service}><strong>{item.store_title || item.service}</strong><span>{item.service}</span>{["profile", "full_account"].map((delivery) => {
@@ -771,7 +773,13 @@ function PurchaseRow({ item, showExpiry = false }) {
 }
 function Empty({ text }) { return <div className="portal-empty"><span><Boxes size={21} /></span><p>{text}</p></div>; }
 function Dialog({ title, onClose, children }) {
-  return <div className="portal-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="portal-dialog" role="dialog" aria-modal="true" aria-labelledby="portal-dialog-title"><header><div><span className="portal-eyebrow">PORTAL</span><h2 id="portal-dialog-title">{title}</h2></div><button className="portal-icon-button" aria-label="Cerrar" onClick={onClose}><X size={18} /></button></header>{children}</section></div>;
+  const titleRef = useRef(null);
+  useEffect(() => {
+    const trigger = document.activeElement;
+    titleRef.current?.focus({ preventScroll: true });
+    return () => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }); };
+  }, []);
+  return <div className="portal-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="portal-dialog" role="dialog" aria-modal="true" aria-labelledby="portal-dialog-title"><header><div><span className="portal-eyebrow">PORTAL</span><h2 id="portal-dialog-title" ref={titleRef} tabIndex={-1} data-action-target>{title}</h2></div><button className="portal-icon-button" aria-label="Cerrar" onClick={onClose}><X size={18} /></button></header>{children}</section></div>;
 }
 function auditLabel(action) {
   const labels = { customer_profile_changed: "Perfil actualizado", customer_tier_changed: "Nivel de cliente actualizado", customer_price_changed: "Precio personalizado actualizado", store_base_prices_changed: "Precios de tienda actualizados", renewal_requested: "Renovación solicitada", renewal_request_updated: "Solicitud de renovación actualizada", genderson_credit_exception_changed: "Excepción de crédito modificada", genderson_portal_identity_linked: "Identidad de Genderson vinculada", wallet_entry_recorded: "Movimiento de monedero registrado", wallet_request_resolved: "Solicitud de saldo resuelta", warranty_report_updated: "Garantía actualizada", store_inventory_publication_changed: "Disponibilidad publicada o pausada" };
