@@ -4,6 +4,7 @@ import {
   Gamepad2, Grid2X2, Headphones, Laptop, LayoutDashboard, Music, Package, Play,
   ShieldCheck, ShoppingCart, Smartphone, Tv, UserRound, WalletCards, Zap
 } from "lucide-react";
+import { revealActionTarget } from "../lib/actionFocus";
 import "./CatalogShowcase.css";
 
 const categories = [
@@ -43,10 +44,6 @@ function presentation(item) {
   return { item, art, category, rank: rank < 0 ? brands.length : rank, options };
 }
 
-function jumpTo(id) {
-  document.getElementById(id)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
-}
-
 export function CatalogNavigation({ navigate, cartCount, notifications, supportUrl }) {
   return <header className="catalog-nav">
     <button className="catalog-brand" onClick={() => navigate("home")}>
@@ -54,7 +51,7 @@ export function CatalogNavigation({ navigate, cartCount, notifications, supportU
       <span><strong>Gestión <b>Multimedia</b></strong><small>Plataformas y servicios digitales</small></span>
     </button>
     <nav aria-label="Navegación de la tienda">
-      <button className="catalog-current" aria-current="page" onClick={() => jumpTo("catalog-options")}><ShoppingCart />Tienda</button>
+      <button className="catalog-current" aria-current="page" onClick={() => revealActionTarget("catalog-options")}><ShoppingCart />Tienda</button>
       <button onClick={() => navigate("home")}><LayoutDashboard />Resumen</button>
       <button onClick={() => navigate("wallet")}><WalletCards />Monedero</button>
       <button onClick={() => navigate("products")}><Package />Mis pedidos</button>
@@ -63,7 +60,7 @@ export function CatalogNavigation({ navigate, cartCount, notifications, supportU
     <div className="catalog-nav-tools">
       <button onClick={() => navigate("notifications")} aria-label={`Avisos (${notifications})`}><Bell />{notifications > 0 && <i />}</button>
       <button onClick={() => navigate("profile")} aria-label="Mi perfil"><UserRound /></button>
-      <button className="catalog-cart-link" onClick={() => jumpTo("portal-cart")} aria-label={`Ver carrito, ${cartCount} productos`}><ShoppingCart /><span aria-live="polite">{cartCount}</span></button>
+      <button className="catalog-cart-link" onClick={() => revealActionTarget("portal-cart-heading")} aria-label={`Ver carrito, ${cartCount} productos`}><ShoppingCart /><span aria-live="polite">{cartCount}</span></button>
     </div>
   </header>;
 }
@@ -99,6 +96,7 @@ function PlatformCard({ entry, cart, addToCart, busy }) {
             aria-label={`Agregar ${multi ? label + " de " : ""}${title} al carrito`}>
             <ShoppingCart size={16} />{limit ? "En carrito" : stock < 1 ? "Agotado" : multi ? "Agregar" : "Agregar al carrito"}
           </button>
+          {quantity > 0 && <button type="button" className="catalog-view-cart" onClick={() => revealActionTarget("portal-cart-heading")}>Ver carrito · {quantity} en esta opción</button>}
         </div>;
       })}</div>
     </div>
@@ -111,13 +109,13 @@ export default function CatalogShowcase({ items, cart, addToCart, busy, supportU
     .sort((a, b) => a.rank - b.rank || a.item.service.localeCompare(b.item.service, "es"));
   return <div className="catalog-showcase">
     <section className="catalog-hero">
-      <div><h1>Tus plataformas favoritas <em>en un solo lugar</em></h1>
+      <div><h1 id="portal-catalog-heading" tabIndex={-1} data-action-target>Tus plataformas favoritas <em>en un solo lugar</em></h1>
         <p>Streaming, música, productividad y más…</p>
         <div className="catalog-benefits"><span><Zap />Activación rápida</span><span><ShieldCheck />Compra protegida</span>{supportUrl && <a href={supportUrl} target="_blank" rel="noreferrer"><Headphones />Soporte directo</a>}</div>
-        <button className="catalog-explore" onClick={() => jumpTo("catalog-options")}><ShoppingCart />Explorar tienda <ArrowRight /></button>
+        <button className="catalog-explore" onClick={() => revealActionTarget("catalog-options")}><ShoppingCart />Explorar tienda <ArrowRight /></button>
       </div>
     </section>
-    <div className="catalog-products" id="catalog-options">
+    <div className="catalog-products" id="catalog-options" tabIndex={-1} data-action-target aria-label="Plataformas del catálogo">
       <div className="catalog-filters" role="group" aria-label="Filtrar por categoría">{categories.map(([label, Icon]) =>
         <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}><Icon size={18} />{label}</button>)}</div>
       {entries.length ? <div className="catalog-grid">{entries.map((entry) => <PlatformCard key={entry.item.service} entry={entry} cart={cart} addToCart={addToCart} busy={busy} />)}</div>

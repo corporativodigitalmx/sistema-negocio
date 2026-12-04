@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, Boxes, Check, ChevronDown, ClipboardPaste, Download, FileUp, List, Plus, Search, Trash2, UserPlus, X } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import InventoryPlatforms from "./InventoryPlatforms";
+import { useActionFocus } from "../lib/actionFocus";
 import "./Inventario.css";
 
 const KEY = "sistema-negocio:inventory:v1";
@@ -175,6 +176,7 @@ function parseInventoryBatch(value, defaults) {
 }
 
 export default function Inventario({ userId, isSuperadmin = false, canEdit = true }) {
+  const reveal = useActionFocus();
   const [summary, setSummary] = useState({ key: "", rows: [], error: "" });
   const [pageResult, setPageResult] = useState({ key: "", rows: [], total: 0, error: "" });
   const [refreshToken, setRefreshToken] = useState(0);
@@ -328,16 +330,16 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
   function openInventory(service="all", status="all", term="") {
     setInventoryView("list");setServiceFilter(service);setStatusFilter(status);
     setQuery(term);setSubmittedQuery(term);setPage(1);
-    requestAnimationFrame(()=>document.getElementById("inventory-list-title")?.focus());
+    reveal("inventory-list-title");
   }
   function openPlatforms() {
     setInventoryView("platforms");setQuery("");setSubmittedQuery("");setPage(1);
-    requestAnimationFrame(()=>document.getElementById("inventory-platforms-title")?.focus());
+    reveal("inventory-platforms-title");
   }
   function submitSearch(event) {
     event.preventDefault();
     const term=query.trim();
-    if (browsing) {setSubmittedQuery(term);setPage(1);}
+    if (browsing) {setSubmittedQuery(term);setPage(1);reveal("inventory-results");}
     else if (term) openInventory("all","all",term);
   }
   function openIssue() {
@@ -657,7 +659,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
     {notice&&<div className="inventory-notice" role="status">{notice}</div>}
 
     {!browsing&&<>
-      <div className="ips-overview-bar">
+      <div className="ips-overview-bar" id="inventory-platforms-title" tabIndex={-1} data-action-target role="group" aria-label="Buscar por plataforma">
         <form className="inventory-search" role="search" onSubmit={submitSearch}>
           <Search size={18} aria-hidden="true"/><input aria-label="Buscar plataforma o cuenta" placeholder="Buscar plataforma o cuenta" maxLength={500} value={query} onChange={event=>setQuery(event.target.value)}/>
           <button type="submit" className="ips-search-submit">Buscar</button>
@@ -672,7 +674,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
       <div className="inventory-list-heading">
         <div>
           <button type="button" className="ips-list-shortcut" onClick={openPlatforms}><ArrowLeft size={15} aria-hidden="true"/> Volver a plataformas</button>
-          <h2 id="inventory-list-title" tabIndex={-1}>{isExpiredView?(serviceFilter==="all"?"Cuentas vencidas":`${serviceFilter} · Cuentas vencidas`):serviceFilter==="all"?"Todas las cuentas":serviceFilter}</h2>
+          <h2 id="inventory-list-title" tabIndex={-1} data-action-target>{isExpiredView?(serviceFilter==="all"?"Cuentas vencidas":`${serviceFilter} · Cuentas vencidas`):serviceFilter==="all"?"Todas las cuentas":serviceFilter}</h2>
           <p>{isExpiredView?"Revisa y registra las renovaciones hechas con tu proveedor.":"Los resultados se consultan de 20 en 20."}</p>
         </div>
       </div>
@@ -686,6 +688,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
           <label><span>Estado</span><select value={statusFilter} onChange={event=>{setStatusFilter(event.target.value);setPage(1);}}><option value="all">Todos</option><option value="active">Vigentes</option><option value="soon">Por vencer</option><option value="expired">Vencidas</option><option value="suspended">Suspendidas</option><option value="unassigned">Sin asignar</option></select></label>
         </div>
       </div>
+      <div id="inventory-results" tabIndex={-1} data-action-target role="group" aria-label="Resultados de inventario">
       {loadingPage&&<div className="ips-state" role="status">Cargando cuentas…</div>}
       {pageError&&<div className="ips-state" role="alert"><strong>No se pudo consultar el inventario</strong><p>{pageError}</p><button type="button" className="inv-button secondary" onClick={refreshInventory}>Reintentar</button></div>}
       {!loadingPage&&!pageError&&accounts.length>0&&      <div className="inventory-table-wrap">
@@ -708,10 +711,11 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
       {!loadingPage&&!pageError&&!accounts.length&&<div className="inventory-empty"><span className="empty-icon"><Boxes size={25} aria-hidden="true"/></span><h2>{isExpiredView&&!submittedQuery?"No hay cuentas vencidas":"No hay coincidencias"}</h2><p>Prueba con otra búsqueda, plataforma o estado.</p></div>}
       {!loadingPage&&!pageError&&totalMatches>0&&<footer className="inventory-footer"><span>{(page-1)*PAGE_SIZE+1}–{Math.min(page*PAGE_SIZE,totalMatches)} de {totalMatches} cuentas</span>
         <nav className="ips-pagination" aria-label="Paginación de inventario">
-          <button type="button" className="inv-button secondary" disabled={page<=1} onClick={()=>setPage(current=>Math.max(1,current-1))}>Anterior</button>
+          <button type="button" className="inv-button secondary" disabled={page<=1} onClick={()=>{setPage(current=>Math.max(1,current-1));reveal("inventory-results");}}>Anterior</button>
           <span>Página {page} de {lastPage}</span>
-          <button type="button" className="inv-button secondary" disabled={page>=lastPage} onClick={()=>setPage(current=>Math.min(lastPage,current+1))}>Siguiente</button>
+          <button type="button" className="inv-button secondary" disabled={page>=lastPage} onClick={()=>{setPage(current=>Math.min(lastPage,current+1));reveal("inventory-results");}}>Siguiente</button>
         </nav></footer>}
+      </div>
     </section>}
     <p className="ips-note">Los respaldos descargables no incluyen credenciales de las cuentas.</p>
 

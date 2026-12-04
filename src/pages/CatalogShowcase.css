@@ -116,3 +116,15 @@
   .catalog-card .catalog-add { min-height: 44px; }
   .catalog-open .portal-cart { width: calc(100% - 28px); padding: 14px; }
 }
+
+.catalog-view-cart {
+  border: 0;
+  background: transparent;
+  color: #d4bcff;
+  min-height: 36px;
+  padding: 6px 2px;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}

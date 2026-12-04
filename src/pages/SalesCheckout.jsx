@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Info, Minus, Plus, Search, ShoppingCart, Trash2 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
+import { useActionFocus } from "../lib/actionFocus";
 import "./SalesCheckout.css";
 
 const labels = { profile: "Perfil", full_account: "Cuenta completa" };
@@ -35,7 +36,7 @@ function Catalog({ availability, prices, loading, error, priceWarning, onAdd, ca
     (!term || normalize(service).includes(term)) && (filter === "all" || modes[filter] > 0)
   ).sort(([a], [b]) => a.localeCompare(b, "es-MX"));
   return <section className="sc-panel sc-catalog" aria-labelledby="sales-catalog-title">
-    <header className="sc-catalog-head"><div><span className="sc-kicker">CATÁLOGO</span><h2 id="sales-catalog-title" tabIndex={-1}>Agrega artículos</h2></div><span className="sc-stock-label"><i /> Disponibilidad</span></header>
+    <header className="sc-catalog-head"><div><span className="sc-kicker">CATÁLOGO</span><h2 id="sales-catalog-title" tabIndex={-1} data-action-target>Agrega artículos</h2></div><span className="sc-stock-label"><i /> Disponibilidad</span></header>
     <label className="sc-search"><Search size={19} aria-hidden="true" /><input type="search" aria-label="Buscar plataforma" placeholder="Buscar plataforma" value={search} onKeyDown={event=>{if(event.key==="Enter")event.preventDefault();}} onChange={event=>setSearch(event.target.value)} /></label>
     <div className="sc-filter" role="group" aria-label="Filtrar tipos de entrega">
       {[["all", "Todas"], ["profile", "Perfiles"], ["full_account", "Cuentas completas"]].map(([key,title])=><button key={key} type="button" aria-pressed={filter===key} onClick={()=>setFilter(key)}>{title}</button>)}
@@ -109,16 +110,13 @@ function CartLine({ line, saleDate, availabilityVersion, capacityLeft, canSplit,
 export default function SalesCheckout({ customer, dateControl, form, onFormChange, onSubmit, lines, prices, availability,
   loading, error, priceWarning, saving, issue, quantity, total, remaining, maxLines, onAdd, canAdd,
   onChange, onRemove, onSplit, view, onView, availabilityVersion }) {
+  const reveal = useActionFocus();
   const platforms=new Set(lines.map(line=>line.service)).size;
   const missingPrices=lines.some(line=>line.amount==="");
   const missingAccount=lines.some(line=>line.manual&&!line.inventory_account_id);
   function changeView(next) {
     onView(next);
-    requestAnimationFrame(()=>{
-      const heading=document.getElementById(next==="cart"?"sales-cart-title":"sales-catalog-title");
-      heading?.focus({preventScroll:true});
-      heading?.scrollIntoView({block:"start"});
-    });
+    reveal(next==="cart"?"sales-cart-title":"sales-catalog-title");
   }
   return <form className="sc-form" onSubmit={onSubmit}>
     <fieldset className="sc-fieldset" disabled={saving}>
@@ -128,7 +126,7 @@ export default function SalesCheckout({ customer, dateControl, form, onFormChang
         <Catalog availability={availability} prices={prices} loading={loading} error={error} priceWarning={priceWarning} onAdd={onAdd} canAdd={canAdd} capacityLeft={remaining}/>
         <section className="sc-panel sc-cart" aria-labelledby="sales-cart-title">
           <button type="button" className="sc-back sc-secondary" onClick={()=>changeView("catalog")}><ArrowLeft size={16}/> Seguir agregando</button>
-          <header className="sc-cart-head"><span className="sc-cart-mark"><ShoppingCart size={20} aria-hidden="true"/></span><div><h2 id="sales-cart-title" tabIndex={-1}>Carrito de venta</h2><p>{quantity} {quantity===1?"entrega":"entregas"} en {platforms} {platforms===1?"plataforma":"plataformas"}</p></div></header>
+          <header className="sc-cart-head"><span className="sc-cart-mark"><ShoppingCart size={20} aria-hidden="true"/></span><div><h2 id="sales-cart-title" tabIndex={-1} data-action-target>Carrito de venta</h2><p>{quantity} {quantity===1?"entrega":"entregas"} en {platforms} {platforms===1?"plataforma":"plataformas"}</p></div></header>
           {lines.length?<div className="sc-cart-lines">{lines.map(line=><CartLine key={line.key} line={line} saleDate={form.sale_date} availabilityVersion={availabilityVersion} capacityLeft={remaining} canSplit={lines.length<maxLines} onChange={patch=>onChange(line.key,patch)} onRemove={()=>onRemove(line.key)} onSplit={()=>onSplit(line.key)}/>)}</div>:<p className="sc-empty">Tu carrito está vacío. Agrega un perfil o una cuenta completa para empezar.</p>}
           <details className="sc-notes"><summary><ChevronDown size={16} aria-hidden="true"/> Notas de la operación</summary><label><span className="sc-hint">Opcionales</span><textarea rows="2" maxLength={400} value={form.notes} onChange={event=>onFormChange({notes:event.target.value})}/></label></details>
           <div className="sc-pay"><span id="sc-payment-label">Estado de pago</span><div role="group" aria-labelledby="sc-payment-label">
