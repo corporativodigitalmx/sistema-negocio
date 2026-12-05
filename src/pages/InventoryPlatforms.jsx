@@ -7,7 +7,7 @@ const platformLooks = {
 };
 const format = new Intl.NumberFormat("es-MX");
 
-export default function InventoryPlatforms({ summaries, totals, loading, error, onRetry, onPlatform, onExpired }) {
+export default function InventoryPlatforms({ summaries, totals, loading, error, onRetry, onPlatform, onExpired, onSoon }) {
   if (error) return <section className="inventory-panel ips-state" aria-label="Resumen de inventario">
     <AlertTriangle size={22} aria-hidden="true"/><h2>No se pudo cargar el resumen</h2><p>{error}</p>
     <button type="button" className="inv-button secondary" onClick={onRetry}>Reintentar</button>
@@ -17,7 +17,7 @@ export default function InventoryPlatforms({ summaries, totals, loading, error, 
     <div className="ips-summary" aria-label="Resumen de inventario">
       <span><strong>{format.format(totals.accounts)}</strong> {totals.accounts===1?"cuenta registrada":"cuentas registradas"}</span>
       <button type="button" onClick={onExpired}><strong>{format.format(totals.expired)}</strong> {totals.expired===1?"vencida":"vencidas"}</button>
-      <span><strong>{format.format(totals.soon)}</strong> por vencer en 7 días</span>
+      <button type="button" onClick={onSoon}><strong>{format.format(totals.soon)}</strong> por vencer en 7 días</button>
       <span className="ips-platform-count">{summaries.length} {summaries.length === 1 ? "plataforma" : "plataformas"}</span>
     </div>
     {summaries.length ? <section className="ips-grid" aria-label="Plataformas de inventario">
