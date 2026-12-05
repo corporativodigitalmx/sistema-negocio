@@ -1,0 +1,8 @@
+.portal-store-credit { display: grid; gap: 14px; border: 1px solid rgba(100, 172, 246, .3); background: rgba(51, 112, 174, .10); border-radius: 12px; padding: 14px; margin-bottom: 16px; }
+.portal-store-credit > header, .portal-store-credit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.portal-store-credit h3, .portal-store-credit h4 { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--portal-text); }
+.portal-store-credit-totals { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,96px),1fr)); gap: 8px; margin: 0; }
+.portal-store-credit-totals div { min-width: 0; border: 1px solid var(--portal-line); border-radius: 8px; background: #0b1625; padding: 9px; }
+.portal-store-credit-totals dt, .portal-store-credit-help { margin: 0; color: #a9bbd0; font-size: 11px; line-height: 1.45; }
+.portal-store-credit-totals dd { margin: 3px 0 0; color: var(--portal-text); font-weight: 700; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.portal-store-credit-payment { border-top: 1px solid var(--portal-line); padding-top: 14px; }
