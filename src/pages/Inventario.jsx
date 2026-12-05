@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, Boxes, Check, ChevronDown, ClipboardPaste, Download, FileUp, List, Plus, Search, Trash2, UserPlus, X } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import InventoryPlatforms from "./InventoryPlatforms";
+import { canRenewInventory, validRenewalWindow } from "../lib/inventoryRenewal";
 import { useActionFocus } from "../lib/actionFocus";
 import "./Inventario.css";
 
@@ -193,6 +194,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
   const [renewalSaving, setRenewalSaving] = useState(false);
   const [renewalNotice, setRenewalNotice] = useState("");
   const renewalTrigger = useRef(null);
+  const renewalLock = useRef(false);
   const [formOpen, setFormOpen] = useState(false);
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
@@ -323,8 +325,10 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
   }),{accounts:0,expired:0,soon:0});
   const services=[...new Set([...summary.rows.map(row=>row.service),...SERVICES])].sort((a,b)=>a.localeCompare(b,"es-MX"));
   const isExpiredView=statusFilter==="expired";
+  const isSoonView=statusFilter==="soon";
+  const renewalListTitle=isExpiredView?"Cuentas vencidas":isSoonView?"Cuentas próximas a vencer":"";
   const renewalEnd=renewal?expiration(renewal.startsOn,renewal.row.duration,renewal.row.unit):"";
-  const canSaveRenewal=Boolean(renewalEnd&&renewalEnd>=today()&&renewal.startsOn<=today());
+  const canSaveRenewal=renewal && validRenewalWindow({ startsOn: renewal.startsOn, endsOn: renewalEnd, previousEnd: renewal.row.expirationDate, today: today() });
   const issueQueryReady=issueResults.query===issueSearch.trim();
 
   function openInventory(service="all", status="all", term="") {
@@ -349,8 +353,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
   }
 
   function openRenewal(row, trigger) {
-    if (!canEdit || row.operationalStatus !== "available"
-      || statusFor(row.expirationDate).key !== "expired") return;
+    if (!canEdit || !canRenewInventory(inventoryStatus(row, row.expirationDate).key, row.operationalStatus)) return;
     renewalTrigger.current = trigger;
     setRenewal({ row, startsOn: today() });
     setNotice("");
@@ -367,29 +370,31 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
 
   async function saveRenewal(event) {
     event.preventDefault();
-    if (!canEdit || !renewal || renewalSaving || !canSaveRenewal) return;
+    if (!canEdit || !renewal || renewalLock.current || !canSaveRenewal) return;
     const { row, startsOn } = renewal;
+    renewalLock.current = true;
     setRenewalSaving(true);
     setRenewalNotice("");
     try {
       // No se tocan credenciales, asignaciones, costos ni el estado operativo.
       const { data, error } = await supabase.from(TABLE).update({ purchase_date: startsOn })
         .eq("id", row.id).eq("user_id", row.ownerId)
-        .eq("purchase_date", row.purchaseDate).eq("inventory_operational_status", "available")
-        .select("*").maybeSingle();
+        .eq("purchase_date", row.purchaseDate).eq("duration", row.duration).eq("unit", row.unit)
+        .eq("inventory_operational_status", "available")
+        .select("purchase_date,duration,unit").maybeSingle();
       if (error) throw error;
       if (!data) {
         setRenewalNotice("No se actualizó la cuenta. Puede haber cambiado o ya no estar disponible. Recarga el inventario y revisa antes de volver a intentar.");
         return;
       }
-      const saved = fromDatabase(data);
       refreshInventory();
       closeRenewal(false);
-      setNotice(`Cuenta renovada en Inventario. Nuevo vencimiento: ${dateLabel(expiration(saved.purchaseDate, saved.duration, saved.unit))}.`);
+      setNotice(`Cuenta renovada en Inventario. Nuevo vencimiento: ${dateLabel(expiration(data.purchase_date, data.duration, data.unit))}.`);
       document.getElementById("inventory-list-title")?.focus();
     } catch {
       setRenewalNotice("No se pudo guardar la renovación. Recarga el inventario para comprobar el estado de la cuenta antes de reintentar.");
     } finally {
+      renewalLock.current = false;
       setRenewalSaving(false);
     }
   }
@@ -667,15 +672,15 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
         <button type="button" className="inv-button secondary" onClick={()=>openInventory()}><List size={17} aria-hidden="true"/> Ver inventario completo</button>
       </div>
       <InventoryPlatforms summaries={summary.rows} totals={totals} loading={loadingSummary} error={summaryCurrent?summary.error:""} onRetry={refreshInventory}
-        onPlatform={openInventory} onExpired={()=>openInventory("all","expired")}/>
+        onPlatform={openInventory} onExpired={()=>openInventory("all","expired")} onSoon={()=>openInventory("all","soon")}/>
     </>}
 
     {browsing&&<section className="inventory-panel" aria-labelledby="inventory-list-title" aria-busy={loadingPage}>
       <div className="inventory-list-heading">
         <div>
           <button type="button" className="ips-list-shortcut" onClick={openPlatforms}><ArrowLeft size={15} aria-hidden="true"/> Volver a plataformas</button>
-          <h2 id="inventory-list-title" tabIndex={-1} data-action-target>{isExpiredView?(serviceFilter==="all"?"Cuentas vencidas":`${serviceFilter} · Cuentas vencidas`):serviceFilter==="all"?"Todas las cuentas":serviceFilter}</h2>
-          <p>{isExpiredView?"Revisa y registra las renovaciones hechas con tu proveedor.":"Los resultados se consultan de 20 en 20."}</p>
+          <h2 id="inventory-list-title" tabIndex={-1} data-action-target>{renewalListTitle ? (serviceFilter==="all"?renewalListTitle:`${serviceFilter} · ${renewalListTitle}`) : serviceFilter==="all"?"Todas las cuentas":serviceFilter}</h2>
+          <p>{isSoonView?"Cuentas que vencen hoy o en los próximos 7 días. Registra aquí las que ya renovaste con tu proveedor.":isExpiredView?"Revisa y registra las renovaciones hechas con tu proveedor.":"Los resultados se consultan de 20 en 20."}</p>
         </div>
       </div>
       <div className="inventory-toolbar">
@@ -703,12 +708,12 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
               <td>{row.duration} {UNITS[row.unit] || "meses"}</td>
               <td>{row.assignedClients?.length ? <div className="customer-list">{row.assignedClients.map((name, index) => <span key={`${name}-${index}`}>{name}</span>)}</div> : <span className="unassigned-label">Sin asignar</span>}</td>
               <td>{row.cost === "" || row.cost == null ? "—" : new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(row.cost))}</td>
-              <td><div className="row-actions">{canEdit && <>{row.operationalStatus === "available" && status.key !== "expired" && <button className={`assign-account-button${row.occupied?" occupied":""}`} type="button" onClick={()=>openAssignment(row)} disabled={row.occupied} title={row.occupied?"Esta cuenta ya está ocupada":"Asignar a un cliente"}>{row.occupied?"Ocupada":"Asignar"}</button>}{status.key === "expired" && row.operationalStatus === "available" && <button className="renew-account-button" type="button" onClick={(event) => openRenewal(row, event.currentTarget)}>Renovar</button>}{isExpiredView && row.operationalStatus === "reported" && <span className="unassigned-label">Resuelve el reporte primero</span>}<button type="button" onClick={() => openEdit(row)}>Editar</button><button className="delete-row" type="button" aria-label={`Eliminar ${row.accountLabel}`} onClick={() => remove(row)}><Trash2 size={16} /></button></>}</div></td>
+              <td><div className="row-actions">{canEdit && <>{row.operationalStatus === "available" && status.key !== "expired" && <button className={`assign-account-button${row.occupied?" occupied":""}`} type="button" onClick={()=>openAssignment(row)} disabled={row.occupied} title={row.occupied?"Esta cuenta ya está ocupada":"Asignar a un cliente"}>{row.occupied?"Ocupada":"Asignar"}</button>}{canRenewInventory(status.key, row.operationalStatus) && <button className="renew-account-button" type="button" onClick={(event) => openRenewal(row, event.currentTarget)}>Renovar</button>}{(status.key === "expired" || status.key === "soon") && row.operationalStatus === "reported" && <span className="unassigned-label">Resuelve el reporte primero</span>}<button type="button" onClick={() => openEdit(row)}>Editar</button><button className="delete-row" type="button" aria-label={`Eliminar ${row.accountLabel}`} onClick={() => remove(row)}><Trash2 size={16} /></button></>}</div></td>
             </tr>;
           })}</tbody>
         </table>
       </div>}
-      {!loadingPage&&!pageError&&!accounts.length&&<div className="inventory-empty"><span className="empty-icon"><Boxes size={25} aria-hidden="true"/></span><h2>{isExpiredView&&!submittedQuery?"No hay cuentas vencidas":"No hay coincidencias"}</h2><p>Prueba con otra búsqueda, plataforma o estado.</p></div>}
+      {!loadingPage&&!pageError&&!accounts.length&&<div className="inventory-empty"><span className="empty-icon"><Boxes size={25} aria-hidden="true"/></span><h2>{renewalListTitle&&!submittedQuery?`No hay ${renewalListTitle.toLocaleLowerCase("es-MX")}`:"No hay coincidencias"}</h2><p>Prueba con otra búsqueda, plataforma o estado.</p></div>}
       {!loadingPage&&!pageError&&totalMatches>0&&<footer className="inventory-footer"><span>{(page-1)*PAGE_SIZE+1}–{Math.min(page*PAGE_SIZE,totalMatches)} de {totalMatches} cuentas</span>
         <nav className="ips-pagination" aria-label="Paginación de inventario">
           <button type="button" className="inv-button secondary" disabled={page<=1} onClick={()=>{setPage(current=>Math.max(1,current-1));reveal("inventory-results");}}>Anterior</button>
@@ -723,11 +728,11 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
       <section className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-renewal-title" onKeyDown={(event) => { if (event.key === "Escape" && !renewalSaving) closeRenewal(); }}>
         <header className="modal-heading"><div><p className="inventory-eyebrow">VIGENCIA DE INVENTARIO</p><h2 id="inventory-renewal-title">Renovar cuenta</h2></div><button type="button" className="modal-close" aria-label="Cerrar" disabled={renewalSaving} onClick={() => closeRenewal()}><X size={20} /></button></header>
         <form className="inventory-form" onSubmit={saveRenewal}>
-          <p className="assignment-account-summary span-two"><strong>{renewal.row.service} · {renewal.row.accountUsername || renewal.row.accountLabel}</strong><span>{renewal.row.provider} · Venció el {dateLabel(renewal.row.expirationDate)}</span></p>
+          <p className="assignment-account-summary span-two"><strong>{renewal.row.service} · {renewal.row.accountUsername || renewal.row.accountLabel}</strong><span>{renewal.row.provider} · {renewal.row.expirationDate<today()?"Venció el":"Vence el"} {dateLabel(renewal.row.expirationDate)}</span></p>
           <label>Fecha de inicio del nuevo ciclo<input type="date" value={renewal.startsOn} max={today()} disabled={renewalSaving} onChange={(event) => { setRenewal({ ...renewal, startsOn: event.target.value }); setRenewalNotice(""); }} required autoFocus /></label>
           <label>Nuevo vencimiento<input value={renewalEnd ? dateLabel(renewalEnd) : ""} readOnly /></label>
-          {!canSaveRenewal && <p className="form-notice span-two">Elige una fecha que no sea futura y cuyo nuevo ciclo siga vigente.</p>}
-          <small className="span-two">Úsalo después de renovar con tu proveedor. Solo actualiza la vigencia en Inventario; no realiza un pago ni cambia las asignaciones de clientes.</small>
+          {!canSaveRenewal && <p className="form-notice span-two">El ciclo debe haber empezado, seguir vigente y vencer después de la fecha anterior.</p>}
+          <small className="span-two">Confirma la fecha de inicio del ciclo con tu proveedor. Se usa la duración guardada de la cuenta. Solo actualiza Inventario: no cobra ni cambia las asignaciones de clientes.</small>
           {renewalNotice && <p className="form-notice span-two" role="alert">{renewalNotice}</p>}
           <footer className="form-actions"><button className="inv-button secondary" type="button" disabled={renewalSaving} onClick={() => closeRenewal()}>Cancelar</button><button className="inv-button primary" type="submit" disabled={renewalSaving || !canSaveRenewal}><Check size={17} /> {renewalSaving ? "Guardando…" : "Confirmar renovación"}</button></footer>
         </form>
