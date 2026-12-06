@@ -331,7 +331,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
   const renewalIsNetflix=renewal && isNetflixRenewal(renewal.row.service);
   const showRenewal = (row, status) => isNetflixRenewal(row.service)
     ? canConfirmNetflixRenewal(row, today()) : canRenewInventory(status, row.operationalStatus);
-  const canSaveRenewal=renewal && (!renewalIsNetflix || (!renewal.loading && !renewal.pending && renewalEnd > today())) && validRenewalWindow({ startsOn: renewal.startsOn, endsOn: renewalEnd, previousEnd: renewal.row.expirationDate, today: today() });
+  const canSaveRenewal=renewal && (!renewalIsNetflix || (!renewal.loading && renewal.acknowledgeActive && renewalEnd > today())) && validRenewalWindow({ startsOn: renewal.startsOn, endsOn: renewalEnd, previousEnd: renewal.row.expirationDate, today: today() });
   const issueQueryReady=issueResults.query===issueSearch.trim();
 
   function openInventory(service="all", status="all", term="") {
@@ -368,10 +368,11 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
       const { data, error } = await supabase.rpc("get_or_cancel_netflix_inventory_release", { p_account_id: row.id, p_cancel: false });
       if (error) throw error;
       setRenewal(current => current?.request === request
-        ? { ...current, loading: false, pending: data?.state === "pending" ? data : null, needsReview: data?.state === "needs_review" }
+        ? { ...current, loading: false, startsOn: data?.state === "pending" ? data.starts_on : current.startsOn,
+            pending: data?.state === "pending" ? data : null, needsReview: data?.state === "needs_review" }
         : current);
     } catch {
-      // The confirmation RPC still rejects conflicting duplicate submissions.
+      // The confirmation RPC still validates the account and its cycle.
       setRenewal(current => current?.request === request ? { ...current, loading: false } : current);
     }
   }
@@ -414,18 +415,22 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
     setRenewalNotice("");
     try {
       if (isNetflixRenewal(row.service)) {
-        const { data, error } = await supabase.rpc("confirm_netflix_inventory_renewal", {
+        const { data, error } = await supabase.rpc("confirm_netflix_inventory_full_release", {
           p_account_id: row.id, p_previous_start: row.purchaseDate,
           p_duration: row.duration, p_unit: row.unit, p_new_start: startsOn,
+          p_acknowledge_active_clients: renewal.acknowledgeActive === true,
         });
         if (error) throw error;
         const message = data === "renewed"
           ? `Netflix liberada para venta en Inventario. Nuevo vencimiento: ${dateLabel(renewalEnd)}.`
-          : netflixReleaseNotice[data];
+          : null;
         if (!message) {
-          setRenewalNotice(data === "already_queued"
-            ? "Ya hay una liberación pendiente. Cierra y vuelve a abrir para revisarla."
-            : "No se confirmó. Actualiza el inventario y comprueba el estado de la cuenta.");
+          const blockers = {
+            client_renewal_open: "Resuelve las solicitudes de renovación abiertas antes de liberar la cuenta.",
+            missing_access: "Guarda las credenciales vigentes en Inventario antes de liberar la cuenta.",
+            acknowledgment_required: "Confirma que quieres desvincular también a los clientes vigentes.",
+          };
+          setRenewalNotice(blockers[data] || "No se confirmó. Actualiza el inventario y comprueba el estado de la cuenta.");
           return;
         }
         refreshInventory();
@@ -787,18 +792,17 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
         <header className="modal-heading"><div><p className="inventory-eyebrow">VIGENCIA DE INVENTARIO</p><h2 id="inventory-renewal-title">{renewalIsNetflix ? "Renovación Netflix" : "Renovar cuenta"}</h2></div><button type="button" className="modal-close" aria-label="Cerrar" disabled={renewalSaving} onClick={() => closeRenewal()}><X size={20} /></button></header>
         <form className="inventory-form" onSubmit={saveRenewal}>
           <p className="assignment-account-summary span-two"><strong>{renewal.row.service} · {renewal.row.accountUsername || renewal.row.accountLabel}</strong><span>{renewal.row.provider} · {renewal.row.expirationDate<today()?"Venció el":"Vence el"} {dateLabel(renewal.row.expirationDate)}</span></p>
-          {renewal.loading ? <p className="span-two" role="status">Consultando renovación…</p> : renewal.pending ? <>
-            <p className="form-notice span-two" role="status">{netflixReleaseNotice[renewal.pending.reason] || "Liberación automática pendiente."} Inicio confirmado: {dateLabel(renewal.pending.starts_on)}.</p>
-            <footer className="form-actions"><button type="button" className="inv-button secondary" disabled={renewalSaving} onClick={cancelNetflixRelease}>Cancelar liberación</button><button type="button" className="inv-button primary" disabled={renewalSaving} onClick={() => closeRenewal()}>Cerrar</button></footer>
-          </> : <>
+          {renewal.loading ? <p className="span-two" role="status">Consultando renovación…</p> : <>
+          {renewal.pending && <p className="form-notice span-two" role="status">{netflixReleaseNotice[renewal.pending.reason] || "Liberación automática pendiente."} Puedes conservarla o confirmar la liberación completa ahora.</p>}
           {renewal.needsReview && <p className="form-notice span-two">La confirmación anterior ya no coincide con el ciclo vigente. Revisa la cuenta antes de confirmar otra vez.</p>}
-          <label>Fecha de inicio del nuevo ciclo<input type="date" value={renewal.startsOn} max={today()} disabled={renewalSaving} onChange={(event) => { setRenewal({ ...renewal, startsOn: event.target.value }); setRenewalNotice(""); }} required autoFocus /></label>
+          <label>Fecha de inicio del nuevo ciclo<input type="date" value={renewal.startsOn} max={today()} disabled={renewalSaving} onChange={(event) => { setRenewal({ ...renewal, startsOn: event.target.value, acknowledgeActive: false }); setRenewalNotice(""); }} required autoFocus /></label>
           <label>Nuevo vencimiento<input value={renewalEnd ? dateLabel(renewalEnd) : ""} readOnly /></label>
-          {!canSaveRenewal && <p className="form-notice span-two">El ciclo debe haber empezado, seguir vigente y vencer después de la fecha anterior.</p>}
+          {!validRenewalWindow({ startsOn: renewal.startsOn, endsOn: renewalEnd, previousEnd: renewal.row.expirationDate, today: today() }) && <p className="form-notice span-two">El ciclo debe haber empezado, seguir vigente y vencer después de la fecha anterior.</p>}
           <small className="span-two">{renewalIsNetflix
-            ? "Confirma solo si ya pagaste y la cuenta está activa con el proveedor. Se usa la duración guardada de la cuenta. El sistema esperará a que termine la vigencia del ciclo y de sus clientes. No realiza cobros ni borra ventas."
+            ? "Confirma solo si ya pagaste y la cuenta está activa con el proveedor. Inventario no cobra ni cambia la contraseña de Netflix."
             : "Confirma la fecha de inicio del ciclo con tu proveedor. Se usa la duración guardada de la cuenta. Solo actualiza Inventario: no cobra ni cambia las asignaciones de clientes."}</small>
-          <footer className="form-actions"><button className="inv-button secondary" type="button" disabled={renewalSaving} onClick={() => closeRenewal()}>Cancelar</button><button className="inv-button primary" type="submit" disabled={renewalSaving || !canSaveRenewal}><Check size={17} /> {renewalSaving ? "Guardando…" : renewalIsNetflix ? "Ya pagué y está activa" : "Confirmar renovación"}</button></footer>
+          {renewalIsNetflix && <label className="span-two netflix-release-ack"><input type="checkbox" checked={renewal.acknowledgeActive === true} disabled={renewalSaving} onChange={(event) => setRenewal({ ...renewal, acknowledgeActive: event.target.checked })} /><span>Desvincular a todos los clientes, incluso a los que tienen vigencia. La cuenta completa queda libre y sus ventas se conservan en el historial.</span></label>}
+          <footer className="form-actions">{renewal.pending && <button type="button" className="inv-button secondary" disabled={renewalSaving} onClick={cancelNetflixRelease}>Cancelar liberación pendiente</button>}<button className="inv-button secondary" type="button" disabled={renewalSaving} onClick={() => closeRenewal()}>{renewal.pending ? "Cerrar" : "Cancelar"}</button><button className="inv-button primary" type="submit" disabled={renewalSaving || !canSaveRenewal}><Check size={17} /> {renewalSaving ? "Guardando…" : renewalIsNetflix ? "Ya pagué y quiero liberar la cuenta" : "Confirmar renovación"}</button></footer>
           </>}
           {renewalNotice && <p className="form-notice span-two" role="alert">{renewalNotice}</p>}
         </form>

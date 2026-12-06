@@ -102,5 +102,41 @@ await sql("set test.allowed='yes'; set test.actor='00000000-0000-0000-0000-00000
 assert.equal(await queue(),null); assert.equal(await queue(true),null);
 assert.equal(await one("select has_function_privilege('anon','public.confirm_netflix_inventory_renewal(uuid,date,integer,text,date)','execute') value"),false);
 assert.equal(await one("select has_function_privilege('authenticated','private.process_netflix_inventory_release_queue()','execute') value"),false);
+await sql(`set test.actor='${owner}'; set test.allowed='yes'`);
+const overrideSource = await readFile(new URL('../supabase/migrations/20261206181500_netflix_inventory_full_release.sql',import.meta.url),'utf8');
+await sql(overrideSource.replace("(statement_timestamp() at time zone 'America/Mexico_City')::date","public.test_day()"));
+const full = (ack=true,start='test_day()',prior='(select purchase_date from inventario_cuentas)') =>
+ one(`select public.confirm_netflix_inventory_full_release('${account}',${prior},28,'days',${start},${ack}) value`);
+
+await seed(0, 3);
+assert.equal(await confirm(),'waiting_last_day','old workflow queues');
+assert.equal(await cron('2026-12-06'),0,'no existing confirmation is retroactively upgraded');
+assert.deepEqual(await state(),original);
+assert.equal(await full(false),'acknowledgment_required');
+assert.equal(await full('null'),'acknowledgment_required');
+assert.deepEqual(await state(),original);
+assert.equal(await full(),'renewed','explicit full release on last day with active clients');
+assert.deepEqual(await state(),released);
+assert.equal(await queue(),null,'the previous queued authorization is consumed');
+assert.equal(await cron('2026-12-07'),0,'old scheduler has no duplicate work');
+assert.equal(await one("select expires_on::text value from public.client_account_assignments"),'2026-12-09');
+assert.equal(await one("select new_cycle->>'source' value from private.inventory_account_renewals"),'confirmed_netflix_full_release');
+assert.equal(await full(true,'test_day()',"date '2026-11-08'"),'stale');
+
+await seed(-1,4);
+assert.equal(await full(),'renewed'); assert.deepEqual(await state(),released);
+await seed(-2,-2); assert.equal(await full(),'before_cutoff');
+await seed(1,-1); assert.equal(await full(),'not_due');
+await seed(-1,-1,'ViX'); assert.equal(await full(),'ineligible');
+await seed(-1,-1,'Netflix','reported'); assert.equal(await full(),'ineligible');
+await seed(); assert.equal(await full(true,'null'),'unconfirmed_cycle');
+await sql(`insert into private.store_portal_renewal_requests values ('${assignment}','pending')`);
+assert.equal(await full(),'client_renewal_open'); assert.deepEqual(await state(),original);
+await seed(); await sql("delete from private.inventory_account_credentials");
+assert.equal(await full(),'missing_access'); assert.deepEqual(await state(),original);
+await sql("set test.allowed='no'"); await assert.rejects(full(), {code:'42501'});
+await sql("set test.allowed='yes'; set test.actor='00000000-0000-0000-0000-000000000099'"); await assert.rejects(full(), {code:'42501'});
+assert.equal(await one("select has_function_privilege('anon','public.confirm_netflix_inventory_full_release(uuid,date,integer,text,date,boolean)','execute') value"),false);
+assert.equal(await one("select has_function_privilege('authenticated','private.release_confirmed_netflix_cycle_mode(uuid,uuid,timestamptz,date,integer,text,uuid,boolean)','execute') value"),false);
 await db.close();
-console.log('Verified confirmation, scheduler, cutoff, permissions, cancellation, preservation and replay.');
+console.log('Verified full release: old queue preserved, explicit confirmation, live term closed, unchanged history, permissions and replay.');

@@ -815,3 +815,17 @@ body {
   opacity: .55;
   cursor: not-allowed;
 }
+
+.inventory-form .netflix-release-ack {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+.inventory-form .netflix-release-ack input[type="checkbox"] {
+  width: 1.15rem;
+  min-height: 0;
+  height: 1.15rem;
+  margin: 0.13rem 0 0;
+  flex: none;
+}
