@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, Boxes, Check, ChevronDown, ClipboardPaste, Download, FileUp, List, Plus, Search, Trash2, UserPlus, X } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import InventoryPlatforms from "./InventoryPlatforms";
-import { canRenewInventory, validRenewalWindow } from "../lib/inventoryRenewal";
+import { canRenewInventory, validRenewalWindow, canConfirmNetflixRenewal, isNetflixRenewal, netflixReleaseNotice } from "../lib/inventoryRenewal";
 import { useActionFocus } from "../lib/actionFocus";
 import "./Inventario.css";
 
@@ -328,7 +328,10 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
   const isSoonView=statusFilter==="soon";
   const renewalListTitle=isExpiredView?"Cuentas vencidas":isSoonView?"Cuentas próximas a vencer":"";
   const renewalEnd=renewal?expiration(renewal.startsOn,renewal.row.duration,renewal.row.unit):"";
-  const canSaveRenewal=renewal && validRenewalWindow({ startsOn: renewal.startsOn, endsOn: renewalEnd, previousEnd: renewal.row.expirationDate, today: today() });
+  const renewalIsNetflix=renewal && isNetflixRenewal(renewal.row.service);
+  const showRenewal = (row, status) => isNetflixRenewal(row.service)
+    ? canConfirmNetflixRenewal(row, today()) : canRenewInventory(status, row.operationalStatus);
+  const canSaveRenewal=renewal && (!renewalIsNetflix || (!renewal.loading && !renewal.pending && renewalEnd > today())) && validRenewalWindow({ startsOn: renewal.startsOn, endsOn: renewalEnd, previousEnd: renewal.row.expirationDate, today: today() });
   const issueQueryReady=issueResults.query===issueSearch.trim();
 
   function openInventory(service="all", status="all", term="") {
@@ -352,12 +355,25 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
     setIssueOpen(true);setIssueSearch("");setIssueAccountId("");setIssueDescription("");
   }
 
-  function openRenewal(row, trigger) {
-    if (!canEdit || !canRenewInventory(inventoryStatus(row, row.expirationDate).key, row.operationalStatus)) return;
+  async function openRenewal(row, trigger) {
+    if (!canEdit || !showRenewal(row, inventoryStatus(row, row.expirationDate).key)) return;
+    const netflix = isNetflixRenewal(row.service);
+    const request = {};
     renewalTrigger.current = trigger;
-    setRenewal({ row, startsOn: today() });
+    setRenewal({ row, startsOn: today(), request, loading: netflix });
     setNotice("");
     setRenewalNotice("");
+    if (!netflix) return;
+    try {
+      const { data, error } = await supabase.rpc("get_or_cancel_netflix_inventory_release", { p_account_id: row.id, p_cancel: false });
+      if (error) throw error;
+      setRenewal(current => current?.request === request
+        ? { ...current, loading: false, pending: data?.state === "pending" ? data : null, needsReview: data?.state === "needs_review" }
+        : current);
+    } catch {
+      // The confirmation RPC still rejects conflicting duplicate submissions.
+      setRenewal(current => current?.request === request ? { ...current, loading: false } : current);
+    }
   }
 
   function closeRenewal(restoreFocus = true) {
@@ -368,6 +384,27 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
     if (restoreFocus) trigger?.focus();
   }
 
+  async function cancelNetflixRelease() {
+    if (!renewal?.pending || renewalLock.current) return;
+    renewalLock.current = true;
+    setRenewalSaving(true);
+    setRenewalNotice("");
+    try {
+      const { data, error } = await supabase.rpc("get_or_cancel_netflix_inventory_release", {
+        p_account_id: renewal.row.id, p_cancel: true,
+      });
+      if (error) throw error;
+      closeRenewal(false);
+      refreshInventory();
+      setNotice(data ? "Liberación automática cancelada. No se cambió la cuenta." : "Ya no hay una liberación pendiente. Revisa el estado actualizado.");
+    } catch {
+      setRenewalNotice("No se pudo cancelar. Vuelve a intentarlo.");
+    } finally {
+      renewalLock.current = false;
+      setRenewalSaving(false);
+    }
+  }
+
   async function saveRenewal(event) {
     event.preventDefault();
     if (!canEdit || !renewal || renewalLock.current || !canSaveRenewal) return;
@@ -376,7 +413,28 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
     setRenewalSaving(true);
     setRenewalNotice("");
     try {
-      // No se tocan credenciales, asignaciones, costos ni el estado operativo.
+      if (isNetflixRenewal(row.service)) {
+        const { data, error } = await supabase.rpc("confirm_netflix_inventory_renewal", {
+          p_account_id: row.id, p_previous_start: row.purchaseDate,
+          p_duration: row.duration, p_unit: row.unit, p_new_start: startsOn,
+        });
+        if (error) throw error;
+        const message = data === "renewed"
+          ? `Netflix liberada para venta en Inventario. Nuevo vencimiento: ${dateLabel(renewalEnd)}.`
+          : netflixReleaseNotice[data];
+        if (!message) {
+          setRenewalNotice(data === "already_queued"
+            ? "Ya hay una liberación pendiente. Cierra y vuelve a abrir para revisarla."
+            : "No se confirmó. Actualiza el inventario y comprueba el estado de la cuenta.");
+          return;
+        }
+        refreshInventory();
+        closeRenewal(false);
+        setNotice(message);
+        document.getElementById("inventory-list-title")?.focus();
+        return;
+      }
+      // Para las otras plataformas solo se actualiza la vigencia.
       const { data, error } = await supabase.from(TABLE).update({ purchase_date: startsOn })
         .eq("id", row.id).eq("user_id", row.ownerId)
         .eq("purchase_date", row.purchaseDate).eq("duration", row.duration).eq("unit", row.unit)
@@ -708,7 +766,7 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
               <td>{row.duration} {UNITS[row.unit] || "meses"}</td>
               <td>{row.assignedClients?.length ? <div className="customer-list">{row.assignedClients.map((name, index) => <span key={`${name}-${index}`}>{name}</span>)}</div> : <span className="unassigned-label">Sin asignar</span>}</td>
               <td>{row.cost === "" || row.cost == null ? "—" : new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(row.cost))}</td>
-              <td><div className="row-actions">{canEdit && <>{row.operationalStatus === "available" && status.key !== "expired" && <button className={`assign-account-button${row.occupied?" occupied":""}`} type="button" onClick={()=>openAssignment(row)} disabled={row.occupied} title={row.occupied?"Esta cuenta ya está ocupada":"Asignar a un cliente"}>{row.occupied?"Ocupada":"Asignar"}</button>}{canRenewInventory(status.key, row.operationalStatus) && <button className="renew-account-button" type="button" onClick={(event) => openRenewal(row, event.currentTarget)}>Renovar</button>}{(status.key === "expired" || status.key === "soon") && row.operationalStatus === "reported" && <span className="unassigned-label">Resuelve el reporte primero</span>}<button type="button" onClick={() => openEdit(row)}>Editar</button><button className="delete-row" type="button" aria-label={`Eliminar ${row.accountLabel}`} onClick={() => remove(row)}><Trash2 size={16} /></button></>}</div></td>
+              <td><div className="row-actions">{canEdit && <>{row.operationalStatus === "available" && status.key !== "expired" && <button className={`assign-account-button${row.occupied?" occupied":""}`} type="button" onClick={()=>openAssignment(row)} disabled={row.occupied} title={row.occupied?"Esta cuenta ya está ocupada":"Asignar a un cliente"}>{row.occupied?"Ocupada":"Asignar"}</button>}{showRenewal(row, status.key) && <button className="renew-account-button" type="button" onClick={(event) => openRenewal(row, event.currentTarget)}>{isNetflixRenewal(row.service) ? "Renovación Netflix" : "Renovar"}</button>}{(status.key === "expired" || status.key === "soon") && row.operationalStatus === "reported" && <span className="unassigned-label">Resuelve el reporte primero</span>}<button type="button" onClick={() => openEdit(row)}>Editar</button><button className="delete-row" type="button" aria-label={`Eliminar ${row.accountLabel}`} onClick={() => remove(row)}><Trash2 size={16} /></button></>}</div></td>
             </tr>;
           })}</tbody>
         </table>
@@ -726,15 +784,23 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
 
     {renewal && <div className="inventory-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !renewalSaving) closeRenewal(); }}>
       <section className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-renewal-title" onKeyDown={(event) => { if (event.key === "Escape" && !renewalSaving) closeRenewal(); }}>
-        <header className="modal-heading"><div><p className="inventory-eyebrow">VIGENCIA DE INVENTARIO</p><h2 id="inventory-renewal-title">Renovar cuenta</h2></div><button type="button" className="modal-close" aria-label="Cerrar" disabled={renewalSaving} onClick={() => closeRenewal()}><X size={20} /></button></header>
+        <header className="modal-heading"><div><p className="inventory-eyebrow">VIGENCIA DE INVENTARIO</p><h2 id="inventory-renewal-title">{renewalIsNetflix ? "Renovación Netflix" : "Renovar cuenta"}</h2></div><button type="button" className="modal-close" aria-label="Cerrar" disabled={renewalSaving} onClick={() => closeRenewal()}><X size={20} /></button></header>
         <form className="inventory-form" onSubmit={saveRenewal}>
           <p className="assignment-account-summary span-two"><strong>{renewal.row.service} · {renewal.row.accountUsername || renewal.row.accountLabel}</strong><span>{renewal.row.provider} · {renewal.row.expirationDate<today()?"Venció el":"Vence el"} {dateLabel(renewal.row.expirationDate)}</span></p>
+          {renewal.loading ? <p className="span-two" role="status">Consultando renovación…</p> : renewal.pending ? <>
+            <p className="form-notice span-two" role="status">{netflixReleaseNotice[renewal.pending.reason] || "Liberación automática pendiente."} Inicio confirmado: {dateLabel(renewal.pending.starts_on)}.</p>
+            <footer className="form-actions"><button type="button" className="inv-button secondary" disabled={renewalSaving} onClick={cancelNetflixRelease}>Cancelar liberación</button><button type="button" className="inv-button primary" disabled={renewalSaving} onClick={() => closeRenewal()}>Cerrar</button></footer>
+          </> : <>
+          {renewal.needsReview && <p className="form-notice span-two">La confirmación anterior ya no coincide con el ciclo vigente. Revisa la cuenta antes de confirmar otra vez.</p>}
           <label>Fecha de inicio del nuevo ciclo<input type="date" value={renewal.startsOn} max={today()} disabled={renewalSaving} onChange={(event) => { setRenewal({ ...renewal, startsOn: event.target.value }); setRenewalNotice(""); }} required autoFocus /></label>
           <label>Nuevo vencimiento<input value={renewalEnd ? dateLabel(renewalEnd) : ""} readOnly /></label>
           {!canSaveRenewal && <p className="form-notice span-two">El ciclo debe haber empezado, seguir vigente y vencer después de la fecha anterior.</p>}
-          <small className="span-two">Confirma la fecha de inicio del ciclo con tu proveedor. Se usa la duración guardada de la cuenta. Solo actualiza Inventario: no cobra ni cambia las asignaciones de clientes.</small>
+          <small className="span-two">{renewalIsNetflix
+            ? "Confirma solo si ya pagaste y la cuenta está activa con el proveedor. Se usa la duración guardada de la cuenta. El sistema esperará a que termine la vigencia del ciclo y de sus clientes. No realiza cobros ni borra ventas."
+            : "Confirma la fecha de inicio del ciclo con tu proveedor. Se usa la duración guardada de la cuenta. Solo actualiza Inventario: no cobra ni cambia las asignaciones de clientes."}</small>
+          <footer className="form-actions"><button className="inv-button secondary" type="button" disabled={renewalSaving} onClick={() => closeRenewal()}>Cancelar</button><button className="inv-button primary" type="submit" disabled={renewalSaving || !canSaveRenewal}><Check size={17} /> {renewalSaving ? "Guardando…" : renewalIsNetflix ? "Ya pagué y está activa" : "Confirmar renovación"}</button></footer>
+          </>}
           {renewalNotice && <p className="form-notice span-two" role="alert">{renewalNotice}</p>}
-          <footer className="form-actions"><button className="inv-button secondary" type="button" disabled={renewalSaving} onClick={() => closeRenewal()}>Cancelar</button><button className="inv-button primary" type="submit" disabled={renewalSaving || !canSaveRenewal}><Check size={17} /> {renewalSaving ? "Guardando…" : "Confirmar renovación"}</button></footer>
         </form>
       </section>
     </div>}
