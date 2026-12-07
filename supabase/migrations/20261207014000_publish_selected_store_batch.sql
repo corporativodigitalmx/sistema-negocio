@@ -1,4 +1,4 @@
--- Price and publish only the explicitly selected, fully unassigned accounts.
+-- Price and publish only the explicitly selected accounts with sellable stock.
 create function private.admin_publish_store_batch(
   p_service text, p_codes text[],
   p_public_profile numeric, p_reseller_profile numeric,
@@ -51,9 +51,9 @@ begin
   select count(*) into v_count
   from private.store_inventory_stock(v_actor, v_day, false, true, v_service, null) s
   where s.inventory_id = any(v_ids)
-    and not s.published and s.full_account_available and s.available_profiles > 0;
+    and not s.published and (s.available_profiles > 0 or s.full_account_available);
   if v_count <> v_size then
-    raise exception 'Al menos una cuenta ya está publicada o no está completamente disponible. No se cambió ninguna.';
+    raise exception 'Al menos una cuenta ya está publicada o no tiene disponibilidad. No se cambió ninguna.';
   end if;
 
   update public.inventario_cuentas i
