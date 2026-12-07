@@ -400,6 +400,22 @@ export default function Portal() {
       setBasePriceDrafts((current) => Object.assign({}, current, { [service]: {} }));
     });
   }
+  async function publishStoreBatch(service, codes, prices) {
+    setBusy("publish-batch:" + service); setError(""); setNotice("");
+    try {
+      const count = await rpc("admin_publish_store_batch", {
+        p_service: service, p_codes: codes,
+        p_public_profile: prices.public_profile, p_reseller_profile: prices.reseller_profile,
+        p_public_account: prices.public_account, p_reseller_account: prices.reseller_account,
+      });
+      success(count === 1 ? "Se publicó 1 cuenta seleccionada." : `Se publicaron ${count} cuentas seleccionadas.`);
+      refresh();
+      return true;
+    } catch (batchError) {
+      fail(batchError.message || "No se pudo publicar el lote.");
+      return false;
+    } finally { setBusy(""); }
+  }
   async function resolveWalletRequest(request, approve) {
     const reference = (referenceDrafts[request.id] || "").trim();
     if (approve && request.kind === "balance" && reference.length < 3) { fail("Verifica el depósito y escribe su referencia antes de acreditar el saldo."); return; }
@@ -486,7 +502,7 @@ export default function Portal() {
           busy={busy} customers={adminData.customers} walletRequests={adminData.walletRequests}
           reports={adminData.reports} renewals={adminData.renewals}
           audit={adminData.audit} catalog={adminData.catalog} inventory={adminData.inventory} selectedCustomer={selectedCustomer}
-          basePriceDrafts={basePriceDrafts} setBasePriceDrafts={setBasePriceDrafts} onSaveBasePrices={setBasePrices}
+          basePriceDrafts={basePriceDrafts} setBasePriceDrafts={setBasePriceDrafts} onSaveBasePrices={setBasePrices} onPublishBatch={publishStoreBatch}
           customerWallet={customerWallet} customerPrices={customerPrices} priceDrafts={priceDrafts}
           referenceDrafts={referenceDrafts} responseDrafts={responseDrafts}
           setReferenceDrafts={setReferenceDrafts} setResponseDrafts={setResponseDrafts}
@@ -754,10 +770,58 @@ function AdminPanel(p) {
         })}</div>
         <p className="portal-inventory-help">Un precio de $0 o sin configurar pausa las ventas de esa opción. El precio de distribuidor debe ser menor que el público. Guardar aplica a todas las cuentas de esta plataforma.</p>
         <div className="portal-inventory-actions"><button className="portal-secondary-button small" disabled={p.busy === "base-price:" + item.service || !Object.values(drafts).some((value) => String(value).trim() !== "")} onClick={() => p.onSaveBasePrices(item.service)}>{p.busy === "base-price:" + item.service ? "Guardando…" : "Guardar precios"}</button><button className="portal-secondary-button small" disabled={p.busy === "publish:" + item.service || Number(item.published_accounts || 0) === 0} onClick={() => p.onPublish(item.service, false)}>Pausar publicación</button><button className="portal-primary-button compact" disabled={p.busy === "publish:" + item.service || unpublishedStock === 0} onClick={() => p.onPublish(item.service, true)}>Publicar disponibles</button></div>
+        {unpublishedStock > 0 && <StoreBatchForm service={item.service} busy={Boolean(p.busy)} onPublish={p.onPublishBatch} />}
       </article>;
     })}</div> : <Empty text="No hay cuentas en el inventario de esta administración. Agrega cuentas y guarda sus accesos para publicarlas." />}</section>}
     {tab === "audit" && !unavailable && <section className="portal-panel portal-table-panel"><header><div><span className="portal-eyebrow">TRAZABILIDAD</span><h2>Auditoría administrativa</h2></div><span className="portal-muted">{p.audit.length} eventos recientes</span></header>{p.audit.length ? <div className="portal-table-wrap"><table><thead><tr><th>Fecha</th><th>Acción</th><th>Cliente</th><th>Detalle</th></tr></thead><tbody>{p.audit.map((entry) => <tr key={entry.id}><td>{date(entry.created_at)}</td><td>{auditLabel(entry.action)}</td><td>{entry.customer_name || "—"}</td><td><code>{JSON.stringify(entry.details || {})}</code></td></tr>)}</tbody></table></div> : <Empty text="Aún no hay cambios administrativos registrados." />}</section>}
   </div>;
+}
+
+function StoreBatchForm({ service, busy, onPublish }) {
+  const [rawCodes, setRawCodes] = useState("");
+  const [prices, setPrices] = useState({});
+  const [confirmed, setConfirmed] = useState(false);
+  const lock = useRef(false);
+  const codes = rawCodes.trim().toUpperCase().split(/[\s,;]+/).filter(Boolean);
+  const validCodes = codes.length >= 1 && codes.length <= 10 && new Set(codes).size === codes.length
+    && codes.every((code) => /^[A-Z0-9]{1,10}-[A-Z0-9]{8}$/.test(code));
+  const fields = [
+    ["public_profile", "Perfil · Cliente"], ["reseller_profile", "Perfil · Distribuidor"],
+    ["public_account", "Cuenta completa · Cliente"], ["reseller_account", "Cuenta completa · Distribuidor"],
+  ];
+  const amounts = Object.fromEntries(fields.map(([field]) => [field, Number(prices[field])]));
+  const validPrices = fields.every(([field]) => /^\d{1,10}(\.\d{1,2})?$/.test(prices[field] || "") && amounts[field] > 0)
+    && amounts.reseller_profile < amounts.public_profile && amounts.reseller_account < amounts.public_account;
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || lock.current || !validCodes || !validPrices || !confirmed) return;
+    lock.current = true;
+    try {
+      if (await onPublish(service, codes, amounts)) {
+        setRawCodes(""); setPrices({}); setConfirmed(false);
+      }
+    } finally { lock.current = false; }
+  }
+  return <details className="portal-inventory-batch">
+    <summary>Publicar un lote específico</summary>
+    <form className="portal-form" onSubmit={submit}>
+      <label>Códigos de inventario
+        <small>Hasta 10, separados por comas o saltos de línea. No pegues correos ni contraseñas.</small>
+        <textarea rows={3} maxLength={220} value={rawCodes} onChange={(event) => { setRawCodes(event.target.value); setConfirmed(false); }} disabled={busy} />
+      </label>
+      {rawCodes.trim() && !validCodes && <p className="portal-inventory-help">Revisa el formato y evita repetir códigos.</p>}
+      {fields.map(([field, label]) => <label key={field}>{label}
+        <input type="number" min="0.01" max="9999999999.99" step="0.01" required value={prices[field] || ""} disabled={busy}
+          onChange={(event) => { setPrices({ ...prices, [field]: event.target.value }); setConfirmed(false); }} />
+      </label>)}
+      {fields.every(([field]) => prices[field]) && !validPrices && <p className="portal-inventory-help">Los precios de distribuidor deben ser menores que los de cliente.</p>}
+      {validCodes && validPrices && <label className="portal-batch-confirm">
+        <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} disabled={busy} />
+        Solo estas {codes.length} cuentas de {service}. Las demás conservan sus precios.
+      </label>}
+      <button className="portal-primary-button compact" disabled={busy || !validCodes || !validPrices || !confirmed}>Publicar solo este lote</button>
+    </form>
+  </details>;
 }
 
 function AdminLoadError({ text, onRetry }) {

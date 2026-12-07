@@ -382,3 +382,9 @@
   .portal-inventory-actions > button { flex: 1 1 auto; }
 }
 
+
+.portal-inventory-batch { border-top: 1px solid #26384e; margin-top: 12px; padding-top: 12px; }
+.portal-inventory-batch summary { cursor: pointer; color: #b3d5ff; font-size: .8rem; font-weight: 600; }
+.portal-inventory-batch form { margin-top: 12px; }
+.portal-inventory-batch .portal-batch-confirm { display: flex; align-items: flex-start; gap: 7px; }
+.portal-inventory-batch .portal-batch-confirm input { width: 16px; min-height: 0; height: 16px; margin: 0; flex: none; }
