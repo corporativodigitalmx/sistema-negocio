@@ -161,6 +161,8 @@ function suggestedPrice(value) {
   return Number.isFinite(number)&&number>0&&number<10000000000 ? number.toFixed(2) : "";
 }
 
+const newSaleForm = () => ({client_id:"",sale_date:today(),payment_status:"paid",notes:""});
+
 export function Sales({ userId, canEdit, canCreateClient = false }) {
   const [showCancelled, setShowCancelled] = useState(false);
   const [cancelTarget, setCancelTarget] = useState(null);
@@ -179,7 +181,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
   const [loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[notice,setNotice]=useState(""),[query,setQuery]=useState("");
   const [clientMode,setClientMode]=useState("existing"),[clientForm,setClientForm]=useState({full_name:"",phone:""}),[clientSearch,setClientSearch]=useState("");
   const [delivery,setDelivery]=useState(null),[copyNotice,setCopyNotice]=useState("");
-  const [form,setForm]=useState({client_id:"",sale_date:today(),payment_status:"pending",notes:""});
+  const [form,setForm]=useState(newSaleForm);
   const refresh=useCallback(async()=>{setLoading(true);const [s,c]=await Promise.all([
     readSalesPages(() => supabase.from("sales").select("*").order("sale_date",{ascending:false}).order("id")),
     readSalesPages(() => supabase.from("clients").select("id,full_name,phone").order("full_name").order("id")),
@@ -334,7 +336,7 @@ export function Sales({ userId, canEdit, canCreateClient = false }) {
         return {index,deliveries};
       });
       setDelivery({...data,deliveries:deliveriesByLine.sort((a,b)=>a.index-b.index).flatMap(item=>item.deliveries)});
-      setForm({client_id:"",sale_date:today(),payment_status:"pending",notes:""});
+      setForm(newSaleForm());
       setLines([]);setCheckoutView("catalog");setClientMode("existing");setClientForm({full_name:"",phone:""});setClientSearch("");
       setAvailabilityVersion(version=>version+1);
       await refresh();
