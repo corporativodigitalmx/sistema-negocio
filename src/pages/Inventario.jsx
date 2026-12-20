@@ -10,6 +10,7 @@ const KEY = "sistema-negocio:inventory:v1";
 const TABLE = "inventario_cuentas";
 const PAGE_SIZE = 20;
 const EXPORT_PAGE_SIZE = 500;
+const inventoryCurrency = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
 const INVENTORY_COLUMNS = "id,user_id,created_at,service,account_label,provider,purchase_date,duration,unit,customers,cost,notes,profile_capacity,inventory_operational_status,store_published,store_title,store_description,store_public_profile_price,store_public_account_price,store_reseller_profile_price,store_reseller_account_price";
 const SERVICES = ["Netflix", "Prime Video", "Disney+", "ViX", "Spotify", "Max", "Paramount+", "Crunchyroll", "Otro"];
 const UNITS = { days: "días", months: "meses", years: "años" };
@@ -179,6 +180,7 @@ function parseInventoryBatch(value, defaults) {
 export default function Inventario({ userId, isSuperadmin = false, canEdit = true }) {
   const reveal = useActionFocus();
   const [summary, setSummary] = useState({ key: "", rows: [], error: "" });
+  const [valuation, setValuation] = useState({ key: "", data: null, error: false });
   const [pageResult, setPageResult] = useState({ key: "", rows: [], total: 0, error: "" });
   const [refreshToken, setRefreshToken] = useState(0);
   const [page, setPage] = useState(1);
@@ -240,6 +242,15 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
       if (active) setSummary({key:summaryKey,rows:data||[],error:error?.message||""});
     });
     return ()=>{active=false;};
+  }, [summaryKey, userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    supabase.rpc("inventory_available_value").then(({ data, error }) => {
+      if (active) setValuation({ key: summaryKey, data, error: Boolean(error) || !data });
+    });
+    return () => { active = false; };
   }, [summaryKey, userId]);
 
   useEffect(() => {
@@ -725,6 +736,20 @@ export default function Inventario({ userId, isSuperadmin = false, canEdit = tru
       </div>
     </header>
     {notice&&<div className="inventory-notice" role="status">{notice}</div>}
+
+    <section className="ips-investment" aria-labelledby="inventory-investment-label">
+      <h2 id="inventory-investment-label">Inversión en inventario disponible</h2>
+      {valuation.key !== summaryKey ? <p role="status">Calculando…</p>
+        : valuation.error ? <p role="status">No se pudo calcular el total. <button type="button" onClick={refreshInventory}>Reintentar</button></p>
+        : <div aria-live="polite">
+          <strong>{valuation.data.invested_mxn == null ? "Sin costos registrados"
+            : inventoryCurrency.format(Number(valuation.data.invested_mxn))}</strong>
+          <p>Costo de compra de las cuentas completas y la parte de los perfiles que siguen libres. Incluye stock sin publicar.</p>
+          {Number(valuation.data.missing_cost_accounts) > 0 && <p className="ips-investment-warning">
+            {valuation.data.missing_cost_accounts} {Number(valuation.data.missing_cost_accounts) === 1 ? "cuenta disponible sin costo registrado" : "cuentas disponibles sin costo registrado"}. No se incluyen en la suma.
+          </p>}
+        </div>}
+    </section>
 
     {!browsing&&<>
       <div className="ips-overview-bar" id="inventory-platforms-title" tabIndex={-1} data-action-target role="group" aria-label="Buscar por plataforma">
